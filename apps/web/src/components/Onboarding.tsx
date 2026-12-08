@@ -3,7 +3,7 @@ import { createIdentity, identityFromMnemonic, type IdentityMaterial } from '@ne
 
 type Step = 'welcome' | 'create' | 'import'
 
-export function Onboarding({ onReady }: { onReady: (identity: IdentityMaterial) => void }) {
+export function Onboarding({ onReady, onBack }: { onReady: (identity: IdentityMaterial) => void; onBack?: () => void }) {
   const [step, setStep] = useState<Step>('welcome')
   const [mnemonic, setMnemonic] = useState('')
   const [importText, setImportText] = useState('')
@@ -31,6 +31,9 @@ export function Onboarding({ onReady }: { onReady: (identity: IdentityMaterial) 
   if (step === 'welcome') {
     return (
       <div className="content">
+        {onBack && (
+          <button className="btn slim" style={{ width: 'auto', marginBottom: 8 }} onClick={onBack}>← 返回项目主页</button>
+        )}
         <div className="hero">
           <span className="chip">◆ 无服务器 · 密钥即身份</span>
           <h1>NexusChat</h1>

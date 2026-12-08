@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
+import { Landing } from './components/Landing'
 import { Onboarding } from './components/Onboarding'
 import { createBackup, importBackup, recordToStored } from '@nexuschat/core/backup'
 import {
   changeLockPassword, getLockStatus, removeLocalLock, setBiometricEnabled, setLocalLock,
   unlockWithBiometric, unlockWithPassword, type LockStatus,
 } from '@nexuschat/core/applock'
-import { randomBytes, toB64, toHex } from '@nexuschat/core/crypto'
+import { fromB64, randomBytes, toB64, toHex } from '@nexuschat/core/crypto'
 import {
   clearPersistedIdentity,
   contactFromDid,
@@ -25,19 +26,45 @@ import { P2PTransport, type ReceivedFile, type Transport } from '@nexuschat/core
 import type { Contact, PlainMessage, StoredMessage, TransferMode } from '@nexuschat/core/types'
 import { burnMessages, listContacts, listMessages, putContact, putMessage } from '@nexuschat/core/vault'
 
-type Tab = 'chats' | 'contacts' | 'backup' | 'transfer' | 'me'
+type Tab = 'chats' | 'contacts' | 'me'
 type PeerView = { did: string; name: string; lastSeen: number }
 type Toast = { text: string; kind?: 'ok' | 'error' }
 
 const TABS: { id: Tab; icon: string; label: string }[] = [
   { id: 'chats', icon: '◉', label: '会话' },
   { id: 'contacts', icon: '♙', label: '联系人' },
-  { id: 'backup', icon: '⇩', label: '备份' },
-  { id: 'transfer', icon: '⇄', label: '传输' },
   { id: 'me', icon: '◍', label: '我的' },
 ]
 
 const timeOf = (ts: number) => new Date(ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+
+const fmtVoice = (ms: number) => {
+  const s = Math.max(1, Math.round(ms / 1000))
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+
+function dayLabel(ts: number) {
+  const d = new Date(ts)
+  const now = new Date()
+  const same = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+  const yest = new Date(now)
+  yest.setDate(now.getDate() - 1)
+  if (same(d, now)) return '今天'
+  if (same(d, yest)) return '昨天'
+  return `${d.getMonth() + 1}月${d.getDate()}日`
+}
+
+const describeBody = (p: PlainMessage) =>
+  p.kind === 'voice' ? `[语音 ${fmtVoice(p.voice?.durationMs ?? 0)}]`
+    : p.kind === 'media' ? `[媒体] ${p.media?.name ?? '附件'}`
+      : (p.text ?? '')
+
+const voiceUrlOf = (p: PlainMessage) =>
+  p.kind === 'voice' && p.voice
+    ? URL.createObjectURL(new Blob([fromB64(p.voice.dataB64) as unknown as BlobPart], { type: p.voice.mime }))
+    : undefined
+
+const EMOJIS = ['😀', '😁', '😂', '🤣', '😊', '😍', '😘', '🤔', '😅', '😭', '😎', '👍', '🙏', '💪', '🔥', '✨', '🎉', '❤️', '💙', '🌙', '⭐', '🚀', '☕', '✅']
 
 export default function App() {
   const [booting, setBooting] = useState(true)
@@ -71,15 +98,35 @@ export default function App() {
   const [pw2, setPw2] = useState('')
   const [bioOn, setBioOn] = useState(false)
   const [lockBusy, setLockBusy] = useState(false)
+  const [showMnemonic, setShowMnemonic] = useState(false)
+  const [entered, setEntered] = useState(false)
+  const [inputMode, setInputMode] = useState<'text' | 'voice'>('text')
+  const [emojiOpen, setEmojiOpen] = useState(false)
+  const [recording, setRecording] = useState(false)
+  const [recMs, setRecMs] = useState(0)
+  const [recCancel, setRecCancel] = useState(false)
+  const [voiceUrls, setVoiceUrls] = useState<Record<string, string>>({})
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    const saved = localStorage.getItem('nexuschat.theme')
+    if (saved === 'light' || saved === 'dark') return saved
+    return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+  })
 
   /** 生物识别存储由移动端注入；Web 端默认没有，界面自动隐藏相关选项 */
   const bioCapable = getBiometricStore() !== null
+  /** 按住说话需要浏览器录音能力 */
+  const voiceCapable = typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
 
   const transport = useRef<Transport | null>(null)
   const identityRef = useRef<IdentityMaterial | null>(null)
   const contactsRef = useRef<Contact[]>([])
   /** 已处理过的信封 id：补发/重复投递幂等，不重复入库与提示 */
   const seenIds = useRef<Set<string>>(new Set())
+  const chatScroll = useRef<HTMLDivElement | null>(null)
+  const composerRef = useRef<HTMLTextAreaElement | null>(null)
+  const recRef = useRef<{ recorder: MediaRecorder; stream: MediaStream; startedAt: number; cancelled: boolean; to: string } | null>(null)
+  const recTimer = useRef<ReturnType<typeof setInterval> | null>(null)
+  const talkStartY = useRef(0)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
 
@@ -93,18 +140,22 @@ export default function App() {
 
   const refreshPlain = useCallback(async (ms: StoredMessage[], me: IdentityMaterial, cs: Contact[]) => {
     const map: Record<string, string> = {}
+    const urls: Record<string, string> = {}
     for (const m of ms) {
       try {
         const contact = cs.find((c) => c.did === m.chatDid)
         const peerX = m.direction === 'out' ? contact?.xPub : m.envelope.fromX
         if (!peerX) throw new Error('no peer key')
         const p = await openMessage(m.envelope, me, peerX, contact?.edPub)
-        map[m.id] = p.kind === 'media' ? `[媒体] ${p.media?.name ?? '附件'}` : (p.text ?? '')
+        map[m.id] = describeBody(p)
+        const url = voiceUrlOf(p)
+        if (url) urls[m.id] = url
       } catch {
         map[m.id] = '[无法解密 · 密钥不可用]'
       }
     }
     setPlain(map)
+    setVoiceUrls(urls)
   }, [])
 
   const reload = useCallback(async (me: IdentityMaterial) => {
@@ -155,7 +206,9 @@ export default function App() {
           const stored = toStored(env, 'in', body.media?.cid)
           await putMessage(stored, self.vaultKey)
           setMessages((prev) => [...prev, stored])
-          setPlain((prev) => ({ ...prev, [stored.id]: body.kind === 'media' ? `[媒体] ${body.media?.name ?? '附件'}` : (body.text ?? '') }))
+          setPlain((prev) => ({ ...prev, [stored.id]: describeBody(body) }))
+          const url = voiceUrlOf(body)
+          if (url) setVoiceUrls((prev) => ({ ...prev, [stored.id]: url }))
           showToast(`收到 ${from.alias} 的消息`, 'ok')
         } catch {
           showToast('收到一条无法解密的消息', 'error')
@@ -218,6 +271,23 @@ export default function App() {
   useEffect(() => {
     if (identity) void getLockStatus().then(setLockStatus)
   }, [identity])
+
+  // 深浅色主题：默认跟随系统，手动切换后记住选择
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    localStorage.setItem('nexuschat.theme', theme)
+  }, [theme])
+
+  // 新消息自动滚到底部
+  useEffect(() => {
+    const el = chatScroll.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [messages, plain, voiceUrls, activeChat])
+
+  // 输入框清空后恢复单行高度
+  useEffect(() => {
+    if (!draft && composerRef.current) composerRef.current.style.height = 'auto'
+  }, [draft])
 
   async function submitUnlock() {
     if (lockBusy || !unlockPass) return
@@ -306,17 +376,87 @@ export default function App() {
     }
   }
 
-  async function sendMessage(body: PlainMessage) {
-    if (!identity || !activeChat) return
+  /** 按住说话：录音随信封端到端发送；上滑 60px 取消 */
+  async function startTalk(e: ReactPointerEvent<HTMLButtonElement>) {
+    if (busy || recording || !activeChat || !voiceCapable) return
+    e.preventDefault()
+    talkStartY.current = e.clientY
+    setRecCancel(false)
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const recorder = new MediaRecorder(stream)
+      const chunks: Blob[] = []
+      recorder.ondataavailable = (ev) => { if (ev.data.size) chunks.push(ev.data) }
+      recorder.onstop = () => {
+        void (async () => {
+          stream.getTracks().forEach((t) => t.stop())
+          if (recTimer.current) { clearInterval(recTimer.current); recTimer.current = null }
+          const state = recRef.current
+          recRef.current = null
+          setRecording(false)
+          if (!state || state.cancelled) return
+          const durationMs = Date.now() - state.startedAt
+          if (durationMs < 500) { showToast('说话时间太短，未发送', 'error'); return }
+          const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' })
+          const dataB64 = toB64(new Uint8Array(await blob.arrayBuffer()))
+          const me = identityRef.current
+          const peer = contactsRef.current.find((c) => c.did === state.to)
+          if (!me || !peer) return
+          await sendMessage({
+            kind: 'voice',
+            from: me.did,
+            to: state.to,
+            voice: { dataB64, mime: blob.type || 'audio/webm', durationMs },
+            ts: Date.now(),
+          }, peer)
+        })()
+      }
+      recRef.current = { recorder, stream, startedAt: Date.now(), cancelled: false, to: activeChat.did }
+      recorder.start()
+      setRecording(true)
+      setRecMs(0)
+      recTimer.current = setInterval(() => {
+        if (recRef.current) setRecMs(Date.now() - recRef.current.startedAt)
+      }, 200)
+    } catch {
+      showToast('无法访问麦克风，请检查浏览器权限', 'error')
+    }
+  }
+
+  function moveTalk(e: ReactPointerEvent<HTMLButtonElement>) {
+    const state = recRef.current
+    if (!state) return
+    const cancel = e.clientY < talkStartY.current - 60
+    if (cancel !== state.cancelled) {
+      state.cancelled = cancel
+      setRecCancel(cancel)
+    }
+  }
+
+  function stopTalk() {
+    const state = recRef.current
+    if (!state) return
+    try {
+      state.recorder.stop()
+    } catch {
+      // 录音器未就绪时忽略，onstop 不会触发
+    }
+  }
+
+  async function sendMessage(body: PlainMessage, target?: Contact) {
+    const peer = target ?? activeChat
+    if (!identity || !peer) return
     setBusy(true)
     try {
-      const env = await sealMessage(body, identity, activeChat.xPub)
+      const env = await sealMessage(body, identity, peer.xPub)
       const stored = toStored(env, 'out', body.media?.cid)
       await putMessage(stored, identity.vaultKey)
       await enqueueOutbox(env, identity.vaultKey) // 先入队再发：对端不在线排队，ACK 后出队
       transport.current?.sendEnvelope(env)
       setMessages((prev) => [...prev, stored])
-      setPlain((prev) => ({ ...prev, [stored.id]: body.kind === 'media' ? `[媒体] ${body.media?.name ?? '附件'}` : (body.text ?? '') }))
+      setPlain((prev) => ({ ...prev, [stored.id]: describeBody(body) }))
+      const url = voiceUrlOf(body)
+      if (url) setVoiceUrls((prev) => ({ ...prev, [stored.id]: url }))
       setSheet(null)
     } catch (e) {
       showToast((e as Error).message, 'error')
@@ -414,6 +554,7 @@ export default function App() {
     await burnMessages()
     setMessages([])
     setPlain({})
+    setVoiceUrls({})
     await clearPersistedIdentity()
     identityRef.current = null
     transport.current?.stop()
@@ -423,6 +564,7 @@ export default function App() {
     setActiveChat(null)
     setSheet(null)
     setTab('chats')
+    setEntered(false)
     setLog([])
     showToast('本机聊天记录已永久销毁', 'ok')
   }
@@ -472,7 +614,14 @@ export default function App() {
     )
   }
 
-  if (!identity) return <div className="app-shell"><Onboarding onReady={(id) => { void (async () => { await persistIdentity(id); await bootstrap(id) })() }} /></div>
+  if (!identity) {
+    if (!entered) return <Landing onEnter={() => setEntered(true)} />
+    return (
+      <div className="app-shell">
+        <Onboarding onBack={() => setEntered(false)} onReady={(id) => { void (async () => { await persistIdentity(id); await bootstrap(id) })() }} />
+      </div>
+    )
+  }
 
   return (
     <div className="app-shell">
@@ -481,11 +630,12 @@ export default function App() {
         <div className="brand">NexusChat<small>{identity.shortDid}</small></div>
         <div className="spacer" />
         <span className="status-dot" title={`${peers.length} 台设备在线`} />
+        <button className="icon-btn" title={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? '☀' : '🌙'}</button>
         <button className="icon-btn" title="我的二维码" onClick={() => setSheet('qr')}>◫</button>
       </header>
 
       {activeChat ? (
-        <div className="content">
+        <div className="content" ref={chatScroll}>
           <div className="chat-head">
             <button className="icon-btn" onClick={() => setActiveChat(null)}>‹</button>
             <div className="grow">
@@ -494,23 +644,83 @@ export default function App() {
             </div>
           </div>
           <div className="messages">
-            {messages.filter((m) => m.chatDid === activeChat.did).map((m) => (
-              <div className={`msg ${m.direction === 'out' ? 'out' : 'in'}`} key={m.id}>
-                <div className="bubble">
-                  <div>{plain[m.id] ?? '…'}</div>
-                  {m.mediaCid && <div className="small mono muted" style={{ marginTop: 6 }}>CID {m.mediaCid.slice(0, 20)}…</div>}
-                  <div className="msg-time">{timeOf(m.ts)} · {m.envelope.kind === 'text' ? '端到端密文' : '媒体元数据密文'}</div>
-                </div>
-              </div>
-            ))}
+            {messages.filter((m) => m.chatDid === activeChat.did).map((m, idx, arr) => {
+              const day = dayLabel(m.ts)
+              const showDay = idx === 0 || dayLabel(arr[idx - 1].ts) !== day
+              return (
+                <Fragment key={m.id}>
+                  {showDay && <div className="day-divider">{day}</div>}
+                  <div className={`msg ${m.direction === 'out' ? 'out' : 'in'}`}>
+                    <div className="bubble">
+                      {voiceUrls[m.id]
+                        ? <audio className="voice-audio" controls src={voiceUrls[m.id]} />
+                        : <div>{plain[m.id] ?? '…'}</div>}
+                      {m.mediaCid && <div className="small mono muted" style={{ marginTop: 6 }}>CID {m.mediaCid.slice(0, 20)}…</div>}
+                      <div className="msg-time">{timeOf(m.ts)} · {m.envelope.kind === 'text' ? '端到端密文' : m.envelope.kind === 'voice' ? '加密语音' : '媒体元数据密文'}</div>
+                    </div>
+                  </div>
+                </Fragment>
+              )
+            })}
             {messages.filter((m) => m.chatDid === activeChat.did).length === 0 && (
               <div className="card"><p className="muted small">还没有消息。所有内容都只存在这台设备上，退出登录即永久销毁。</p></div>
             )}
           </div>
+          {recording && (
+            <div className="recording-bar">
+              <span className="rec-dot" />
+              <span className="small">{recCancel ? '松开取消' : `正在录音 ${fmtVoice(recMs)}`}</span>
+            </div>
+          )}
+          {emojiOpen && inputMode === 'text' && (
+            <div className="emoji-panel">
+              {EMOJIS.map((e) => (
+                <button key={e} onClick={() => { setDraft((d) => d + e); setEmojiOpen(false) }}>{e}</button>
+              ))}
+            </div>
+          )}
           <div className="composer">
-            <button className="icon-btn" title="发送媒体消息" onClick={() => setSheet('media')}>＋</button>
-            <input className="field" value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && sendText()} placeholder="输入加密消息…" />
-            <button className="btn primary slim" disabled={busy || !draft.trim()} onClick={sendText}>发送</button>
+            {voiceCapable && (
+              <button
+                className="icon-btn"
+                title={inputMode === 'text' ? '切换到语音' : '切换到文字输入'}
+                onClick={() => { setInputMode(inputMode === 'text' ? 'voice' : 'text'); setEmojiOpen(false) }}
+              >
+                {inputMode === 'text' ? '🎤' : '⌨'}
+              </button>
+            )}
+            {inputMode === 'text' ? (
+              <>
+                <textarea
+                  ref={composerRef}
+                  className="composer-input"
+                  rows={1}
+                  value={draft}
+                  onChange={(e) => {
+                    setDraft(e.target.value)
+                    e.target.style.height = 'auto'
+                    e.target.style.height = `${Math.min(e.target.scrollHeight, 128)}px`
+                  }}
+                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendText() } }}
+                  placeholder="输入加密消息…（Enter 发送，Shift+Enter 换行）"
+                />
+                <button className="icon-btn" title="表情" onClick={() => setEmojiOpen((v) => !v)}>☺</button>
+                {draft.trim()
+                  ? <button className="btn primary slim" style={{ width: 'auto' }} disabled={busy} onClick={sendText}>发送</button>
+                  : <button className="icon-btn" title="发送媒体消息" onClick={() => setSheet('media')}>＋</button>}
+              </>
+            ) : (
+              <button
+                className={`talk-btn ${recording ? 'recording' : ''}`}
+                onPointerDown={(e) => void startTalk(e)}
+                onPointerMove={moveTalk}
+                onPointerUp={stopTalk}
+                onPointerCancel={stopTalk}
+                onContextMenu={(e) => e.preventDefault()}
+              >
+                {recording ? (recCancel ? '松开取消' : '松开发送 · 上滑取消') : '按住 说话'}
+              </button>
+            )}
           </div>
         </div>
       ) : (
@@ -571,9 +781,55 @@ export default function App() {
             </>
           )}
 
-          {tab === 'backup' && (
+          {tab === 'me' && (
             <>
-              <div className="section-title">本机数据</div>
+              <div className="section-title">身份</div>
+              <div className="card accent">
+                <div className="title-line">身份 · 密钥即账号</div>
+                <div className="divider" />
+                <div className="small muted">DID</div>
+                <div className="mono small" style={{ wordBreak: 'break-all', marginTop: 6 }}>{identity.did}</div>
+                <div className="divider" />
+                <div className="row between"><span className="small muted">公钥指纹</span><span className="mono small">{identityFingerprint(identity)}</span></div>
+                <div className="row between" style={{ marginTop: 10 }}><span className="small muted">在线设备</span><span className="chip">{peers.length} 台</span></div>
+              </div>
+              {identity.mnemonic && (
+                <div className="card">
+                  <div className="row between">
+                    <div className="title-line">助记词</div>
+                    <button className="btn slim" onClick={() => setShowMnemonic((v) => !v)}>{showMnemonic ? '隐藏' : '显示'}</button>
+                  </div>
+                  <p className="muted small">仅在本次会话可查看。任何人拿到它都能冒充你，请勿截图或转发。</p>
+                  <div className="word-grid">
+                    {identity.mnemonic.split(' ').map((w, i) => (
+                      <div className="word" key={i}>{showMnemonic ? w : '••••'}</div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="card">
+                <div className="row between">
+                  <div>
+                    <div className="title-line">本地密码锁</div>
+                    <div className="sub-line">{lockStatus.locked ? '已启用 · 密码只存本机' : '未设置 · 可选的便利解锁'}</div>
+                  </div>
+                  <span className={`chip ${lockStatus.locked ? '' : 'warn'}`}>{lockStatus.locked ? '已启用' : '未设置'}</span>
+                </div>
+                <div className="divider" />
+                <div className="row">
+                  {!lockStatus.locked && <button className="btn slim primary" onClick={() => openLockSheet('set')}>设置本地密码</button>}
+                  {lockStatus.locked && <button className="btn slim" onClick={() => openLockSheet('change')}>修改密码</button>}
+                  {lockStatus.locked && bioCapable && (
+                    <button className="btn slim" onClick={() => openLockSheet('bio')}>{lockStatus.biometric ? '关闭生物识别' : '启用生物识别'}</button>
+                  )}
+                  {lockStatus.locked && <button className="btn slim danger" onClick={() => openLockSheet('off')}>移除密码</button>}
+                </div>
+                <p className="muted small" style={{ lineHeight: 1.7, marginTop: 12 }}>
+                  本地密码与面容/指纹只保存在这台设备上，不上传、不可恢复，用于快速解锁，不能替代助记词身份。忘记密码可在解锁页用助记词重新导入。
+                </p>
+              </div>
+
+              <div className="section-title">数据备份</div>
               <div className="card">
                 <div className="stat-grid">
                   <div className="stat"><b>{messages.length}</b><span>条密文消息</span></div>
@@ -592,12 +848,8 @@ export default function App() {
               <div style={{ height: 12 }} />
               <button className="btn" onClick={() => fileInput.current?.click()}>从文件导入备份</button>
               <input ref={fileInput} type="file" accept=".enc,.json" hidden onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = '' }} />
-            </>
-          )}
 
-          {tab === 'transfer' && (
-            <>
-              <div className="section-title">传输通道</div>
+              <div className="section-title">设备传输</div>
               <div className="segmented">
                 <button className={mode === 'lan' ? 'active' : ''} onClick={() => setMode('lan')}>局域网 · mDNS/TLS</button>
                 <button className={mode === 'bt' ? 'active' : ''} onClick={() => setMode('bt')}>蓝牙 · SPP/OBEX</button>
@@ -624,53 +876,15 @@ export default function App() {
                   </div>
                 </div>
               )}
-              <div className="section-title">传输日志</div>
-              <div className="card">{log.length ? log.map((l, i) => <div className="small muted" key={i}>{l}</div>) : <span className="small muted">暂无记录</span>}</div>
+              <div className="card">
+                <div className="title-line">传输日志</div>
+                {log.length ? log.map((l, i) => <div className="small muted" key={i}>{l}</div>) : <span className="small muted">暂无记录</span>}
+              </div>
               <p className="muted small" style={{ lineHeight: 1.7 }}>
                 无论选择哪种通道，发送的始终是经身份封印与签名的 .json.enc 文件；接收端收到后自动进入导入校验，身份不匹配会被拒绝。
               </p>
-            </>
-          )}
 
-          {tab === 'me' && (
-            <>
-              <div className="card accent">
-                <div className="title-line">身份 · 密钥即账号</div>
-                <div className="divider" />
-                <div className="small muted">DID</div>
-                <div className="mono small" style={{ wordBreak: 'break-all', marginTop: 6 }}>{identity.did}</div>
-                <div className="divider" />
-                <div className="row between"><span className="small muted">公钥指纹</span><span className="mono small">{identityFingerprint(identity)}</span></div>
-                <div className="row between" style={{ marginTop: 10 }}><span className="small muted">在线设备</span><span className="chip">{peers.length} 台</span></div>
-              </div>
-              {identity.mnemonic && (
-                <div className="card">
-                  <div className="title-line">助记词</div>
-                  <p className="muted small">仅在本次会话可见。离开后需要从安全保存的副本恢复。</p>
-                  <div className="word-grid">{identity.mnemonic.split(' ').map((w, i) => <div className="word" key={i}>{w}</div>)}</div>
-                </div>
-              )}
-              <div className="card">
-                <div className="row between">
-                  <div>
-                    <div className="title-line">本地密码锁</div>
-                    <div className="sub-line">{lockStatus.locked ? '已启用 · 密码只存本机' : '未设置 · 可选的便利解锁'}</div>
-                  </div>
-                  <span className={`chip ${lockStatus.locked ? '' : 'warn'}`}>{lockStatus.locked ? '已启用' : '未设置'}</span>
-                </div>
-                <div className="divider" />
-                <div className="row">
-                  {!lockStatus.locked && <button className="btn slim primary" onClick={() => openLockSheet('set')}>设置本地密码</button>}
-                  {lockStatus.locked && <button className="btn slim" onClick={() => openLockSheet('change')}>修改密码</button>}
-                  {lockStatus.locked && bioCapable && (
-                    <button className="btn slim" onClick={() => openLockSheet('bio')}>{lockStatus.biometric ? '关闭生物识别' : '启用生物识别'}</button>
-                  )}
-                  {lockStatus.locked && <button className="btn slim danger" onClick={() => openLockSheet('off')}>移除密码</button>}
-                </div>
-                <p className="muted small" style={{ lineHeight: 1.7, marginTop: 12 }}>
-                  本地密码与面容/指纹只保存在这台设备上，不上传、不可恢复，用于快速解锁，不能替代助记词身份。忘记密码可在解锁页用助记词重新导入。
-                </p>
-              </div>
+              <div className="section-title">账号</div>
               <button className="btn danger" onClick={() => setSheet('logout')}>退出登录 · 销毁本机聊天记录</button>
               <p className="muted small" style={{ lineHeight: 1.7, marginTop: 16 }}>
                 退出会清空本机的全部消息与媒体缓存，仅保留身份和联系人。重新输入助记词登录后，联系人仍在，但聊天记录为空。

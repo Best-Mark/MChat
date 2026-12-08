@@ -1,9 +1,11 @@
 export type PlainMessage = {
-  kind: 'text' | 'media'
+  kind: 'text' | 'media' | 'voice'
   from: string
   to: string
   text?: string
   media?: { cid: string; name: string; size: number; keyB64: string }
+  /** 语音消息：录音随信封端到端传输，不经过任何存储服务 */
+  voice?: { dataB64: string; mime: string; durationMs: number }
   ts: number
 }
 

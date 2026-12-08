@@ -18,7 +18,7 @@ import {
 import { RELAY_URLS } from './config'
 import { initPlatform, supportsBiometric } from './platform'
 
-type Screen = 'chats' | 'contacts' | 'backup' | 'transfer' | 'me'
+type Screen = 'chats' | 'contacts' | 'me'
 type OnboardStep = 'welcome' | 'create' | 'import'
 
 const timeOf = (ts: number) => new Date(ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
@@ -57,12 +57,15 @@ export default function App() {
   const [pw2, setPw2] = useState('')
   const [bioOn, setBioOn] = useState(false)
   const [lockBusy, setLockBusy] = useState(false)
+  const [showMnemonic, setShowMnemonic] = useState(false)
 
   const transport = useRef<Transport | null>(null)
   const identityRef = useRef<IdentityMaterial | null>(null)
   const contactsRef = useRef<Contact[]>([])
   /** 已处理过的信封 id：补发/重复投递幂等，不重复入库与提示 */
   const seenIds = useRef<Set<string>>(new Set())
+  /** 新消息自动滚到底部 */
+  const chatScrollRef = useRef<ScrollView | null>(null)
 
   const notify = useCallback((title: string, message?: string) => Alert.alert(title, message), [])
 
@@ -74,7 +77,9 @@ export default function App() {
         const peerX = m.direction === 'out' ? contact?.xPub : m.envelope.fromX
         if (!peerX) throw new Error('no peer key')
         const body = await openMessage(m.envelope, me, peerX, contact?.edPub)
-        map[m.id] = body.kind === 'media' ? `[媒体] ${body.media?.name ?? '附件'}` : (body.text ?? '')
+        map[m.id] = body.kind === 'voice' ? '[语音消息]'
+          : body.kind === 'media' ? `[媒体] ${body.media?.name ?? '附件'}`
+            : (body.text ?? '')
       } catch {
         map[m.id] = '[无法解密 · 密钥不可用]'
       }
@@ -124,8 +129,13 @@ export default function App() {
           const stored = toStored(env, 'in', body.media?.cid)
           await putMessage(stored, self.vaultKey)
           setMessages((prev) => [...prev, stored])
-          setPlain((prev) => ({ ...prev, [stored.id]: body.text ?? '' }))
-          notify('收到新消息', `${from.alias}：${body.text ?? '[媒体]'}`)
+          setPlain((prev) => ({
+            ...prev,
+            [stored.id]: body.kind === 'voice' ? '[语音消息]'
+              : body.kind === 'media' ? `[媒体] ${body.media?.name ?? '附件'}`
+                : (body.text ?? ''),
+          }))
+          notify('收到新消息', `${from.alias}：${body.kind === 'voice' ? '[语音消息]' : body.kind === 'media' ? '[媒体]' : body.text ?? ''}`)
         } catch {
           notify('无法解密', '收到一条不属于当前身份的消息')
         }
@@ -523,7 +533,12 @@ export default function App() {
             <TouchableOpacity onPress={() => setActiveChat(null)}><Text style={styles.link}>‹ 返回</Text></TouchableOpacity>
             <Text style={styles.h2}>{activeChat.alias}</Text>
           </View>
-          <ScrollView style={styles.flex} contentContainerStyle={styles.chat}>
+          <ScrollView
+            ref={chatScrollRef}
+            style={styles.flex}
+            contentContainerStyle={styles.chat}
+            onContentSizeChange={() => chatScrollRef.current?.scrollToEnd({ animated: true })}
+          >
             {messages.filter((m) => m.chatDid === activeChat.did).map((m) => (
               <View key={m.id} style={[styles.bubble, m.direction === 'out' ? styles.bubbleOut : styles.bubbleIn]}>
                 <Text style={styles.msgText}>{plain[m.id] ?? '…'}</Text>
@@ -567,35 +582,9 @@ export default function App() {
               <TouchableOpacity style={styles.btn} onPress={() => setAddOpen(true)}><Text style={styles.btnText}>＋ 通过公钥 / 二维码添加</Text></TouchableOpacity>
             </>
           )}
-          {screen === 'backup' && (
-            <>
-              <Text style={styles.section}>本机数据</Text>
-              <View style={styles.card}>
-                <Text style={styles.title}>{messages.length} 条密文消息 · {contacts.length} 位联系人</Text>
-                <Text style={styles.muted}>指纹 {identityFingerprint(identity).slice(0, 12)}</Text>
-              </View>
-              <Text style={styles.muted}>备份仅含密文消息，使用你的备份密钥加密并签名；其他身份导入会被拒绝。</Text>
-              <TouchableOpacity style={styles.primary} onPress={() => void exportBackup()}><Text style={styles.primaryText}>导出备份文件</Text></TouchableOpacity>
-              <TouchableOpacity style={styles.btn} onPress={() => void importBackupFile()}><Text style={styles.btnText}>从文件导入备份</Text></TouchableOpacity>
-            </>
-          )}
-          {screen === 'transfer' && (
-            <>
-              <Text style={styles.section}>选择接收设备</Text>
-              {peers.map((p) => (
-                <TouchableOpacity key={p.did} style={[styles.card, target === p.did && styles.cardSelected]} onPress={() => setTarget(p.did)}>
-                  <Text style={styles.title}>{p.name} {target === p.did ? '✓' : ''}</Text>
-                  <Text style={styles.muted}>{p.did.slice(0, 26)}…</Text>
-                </TouchableOpacity>
-              ))}
-              <TouchableOpacity style={styles.primary} disabled={!target || busy} onPress={() => void sendBackup()}><Text style={styles.primaryText}>发送加密备份</Text></TouchableOpacity>
-              <Text style={styles.muted}>传输进度 {Math.round(progress * 100)}%</Text>
-              <View style={styles.progress}><View style={[styles.progressFill, { width: `${progress * 100}%` }]} /></View>
-              {log.map((line, i) => <Text key={i} style={styles.tiny}>{line}</Text>)}
-            </>
-          )}
           {screen === 'me' && (
             <>
+              <Text style={styles.section}>身份</Text>
               <View style={styles.card}>
                 <Text style={styles.title}>身份 · 密钥即账号</Text>
                 <Text style={styles.mono}>{identity.did}</Text>
@@ -603,10 +592,19 @@ export default function App() {
               </View>
               {identity.mnemonic ? (
                 <View style={styles.card}>
-                  <Text style={styles.title}>助记词</Text>
-                  {identity.mnemonic.split(' ').map((w, i) => <Text key={i} style={styles.word}>{w}</Text>)}
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.title}>助记词</Text>
+                    <TouchableOpacity onPress={() => setShowMnemonic((v) => !v)}>
+                      <Text style={styles.link}>{showMnemonic ? '隐藏' : '显示'}</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <Text style={styles.muted}>仅在本次会话可查看。任何人拿到它都能冒充你，请勿截图或转发。</Text>
+                  {identity.mnemonic.split(' ').map((w, i) => (
+                    <Text key={i} style={styles.word}>{showMnemonic ? w : '••••'}</Text>
+                  ))}
                 </View>
               ) : null}
+
               <Text style={styles.section}>本地密码锁</Text>
               <View style={styles.card}>
                 <Text style={styles.title}>{lockStatus.locked ? '已启用本地密码' : '未设置本地密码'}</Text>
@@ -632,6 +630,30 @@ export default function App() {
                   </TouchableOpacity>
                 </>
               )}
+
+              <Text style={styles.section}>数据备份</Text>
+              <View style={styles.card}>
+                <Text style={styles.title}>{messages.length} 条密文消息 · {contacts.length} 位联系人</Text>
+                <Text style={styles.muted}>指纹 {identityFingerprint(identity).slice(0, 12)}</Text>
+              </View>
+              <Text style={styles.muted}>备份仅含密文消息，使用你的备份密钥加密并签名；其他身份导入会被拒绝。</Text>
+              <TouchableOpacity style={styles.primary} onPress={() => void exportBackup()}><Text style={styles.primaryText}>导出备份文件</Text></TouchableOpacity>
+              <TouchableOpacity style={styles.btn} onPress={() => void importBackupFile()}><Text style={styles.btnText}>从文件导入备份</Text></TouchableOpacity>
+
+              <Text style={styles.section}>设备传输</Text>
+              <Text style={styles.muted}>选择接收设备</Text>
+              {peers.map((p) => (
+                <TouchableOpacity key={p.did} style={[styles.card, target === p.did && styles.cardSelected]} onPress={() => setTarget(p.did)}>
+                  <Text style={styles.title}>{p.name} {target === p.did ? '✓' : ''}</Text>
+                  <Text style={styles.muted}>{p.did.slice(0, 26)}…</Text>
+                </TouchableOpacity>
+              ))}
+              <TouchableOpacity style={styles.primary} disabled={!target || busy} onPress={() => void sendBackup()}><Text style={styles.primaryText}>发送加密备份</Text></TouchableOpacity>
+              <Text style={styles.muted}>传输进度 {Math.round(progress * 100)}%</Text>
+              <View style={styles.progress}><View style={[styles.progressFill, { width: `${progress * 100}%` }]} /></View>
+              {log.map((line, i) => <Text key={i} style={styles.tiny}>{line}</Text>)}
+
+              <Text style={styles.section}>账号</Text>
               <TouchableOpacity style={styles.danger} onPress={logout}><Text style={styles.primaryText}>退出登录 · 销毁本机聊天记录</Text></TouchableOpacity>
             </>
           )}
@@ -639,7 +661,7 @@ export default function App() {
       )}
 
       <View style={styles.tabs}>
-        {([['chats', '会话'], ['contacts', '联系人'], ['backup', '备份'], ['transfer', '传输'], ['me', '我的']] as [Screen, string][]).map(([id, label]) => (
+        {([['chats', '会话'], ['contacts', '联系人'], ['me', '我的']] as [Screen, string][]).map(([id, label]) => (
           <TouchableOpacity key={id} style={styles.tab} onPress={() => { setActiveChat(null); setScreen(id) }}>
             <Text style={[styles.tabText, screen === id && !activeChat ? styles.tabActive : null]}>{label}</Text>
           </TouchableOpacity>
@@ -722,6 +744,7 @@ const styles = StyleSheet.create({
   link: { color: '#5eead4', fontSize: 13 },
   mono: { color: '#8b97b5', fontFamily: 'monospace', fontSize: 11, lineHeight: 18, marginVertical: 8 },
   card: { backgroundColor: 'rgba(255,255,255,0.05)', borderColor: 'rgba(255,255,255,0.09)', borderWidth: 1, borderRadius: 16, padding: 14, marginBottom: 10 },
+  rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
   cardSelected: { borderColor: '#5eead4' },
   word: { color: '#e9eefc', backgroundColor: 'rgba(0,0,0,0.3)', padding: 8, marginBottom: 4, borderRadius: 8, overflow: 'hidden' },
   input: { borderColor: 'rgba(255,255,255,0.12)', borderWidth: 1, backgroundColor: 'rgba(0,0,0,0.3)', borderRadius: 12, padding: 12, color: '#e9eefc', minHeight: 44, marginBottom: 12 },

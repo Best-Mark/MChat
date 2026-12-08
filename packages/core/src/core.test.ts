@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fromUtf8, toHex } from './crypto'
+import { fromUtf8, toB64, toHex } from './crypto'
 import { createIdentity, identityFromMnemonic, persistIdentity, loadPersistedIdentity, clearPersistedIdentity } from './identity'
 import { makeId, openMessage, sealMessage, toStored } from './messaging'
 import { createBackup, importBackup } from './backup'
@@ -39,6 +39,23 @@ describe('身份与加密', () => {
     expect((await openMessage(env, alice, bob.xPubHex)).text).toBe(body.text)
     await expect(openMessage(env, carol, alice.xPubHex)).rejects.toThrow('不属于当前身份')
     await expect(openMessage({ ...env, sig: env.sig.slice(0, -4) + 'AAAA' }, bob, alice.xPubHex, alice.edPubHex)).rejects.toThrow('签名校验失败')
+  })
+
+  it('语音消息随信封端到端传输', async () => {
+    const alice = createIdentity()
+    const bob = createIdentity()
+    const body: PlainMessage = {
+      kind: 'voice',
+      from: alice.did,
+      to: bob.did,
+      voice: { dataB64: toB64(new Uint8Array([1, 2, 3, 4])), mime: 'audio/webm', durationMs: 3200 },
+      ts: Date.now(),
+    }
+    const env = await sealMessage(body, alice, bob.xPubHex)
+    const got = await openMessage(env, bob, alice.xPubHex, alice.edPubHex)
+    expect(got.kind).toBe('voice')
+    expect(got.voice?.durationMs).toBe(3200)
+    expect(got.voice?.dataB64).toBe(body.voice?.dataB64)
   })
 })
 
