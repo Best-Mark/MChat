@@ -12,6 +12,7 @@
   "dependencies": {
     "@nexuschat/core": "*",
     "buffer": "^6.0.3",
+    "jsqr": "^1.4.0",
     "qrcode.react": "^4.2.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"

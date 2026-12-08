@@ -3,15 +3,16 @@ import { makeId } from './messaging'
 import type { Envelope, TransferMode } from './types'
 
 type Wire =
-  | { t: 'hello'; did: string; name: string; ts: number }
-  | { t: 'bye'; did: string }
+  | { t: 'hello'; did: string; name: string; ts: number; devId?: string }
+  | { t: 'bye'; did: string; devId?: string }
   | { t: 'msg'; env: Envelope }
   | { t: 'msgack'; id: string; from: string; to: string }
   | { t: 'chunk'; id: string; from: string; to: string; index: number; total: number; data: string; mode: TransferMode; name: string }
   | { t: 'ack'; id: string; from: string; to: string; index: number }
   | { t: 'cancel'; id: string; from: string; to: string }
 
-export type Peer = { did: string; name: string; lastSeen: number }
+/** addr = 设备级地址：同一身份多台设备（换设备迁移）靠它彼此区分；旧客户端无 devId 时回落 did */
+export type Peer = { did: string; name: string; addr: string; lastSeen: number }
 type Outgoing = {
   to: string
   name: string
@@ -74,6 +75,8 @@ export class P2PTransport implements Transport {
   constructor(
     readonly did: string,
     private deviceName: string,
+    /** 设备级标识：同身份多台设备互相区分；缺省回落 did（旧调用方行为不变） */
+    readonly devId?: string,
   ) {
     this.chat.onmessage = (e: MessageEvent<Wire>) => {
       const msg = e.data
@@ -93,12 +96,17 @@ export class P2PTransport implements Transport {
     this.transfer.onmessage = (e: MessageEvent<Wire>) => this.onWire(e.data)
   }
 
+  /** 设备级地址：发现与传输帧的收发标识 */
+  get addr(): string {
+    return this.devId ?? this.did
+  }
+
   start() {
-    this.chat.postMessage({ t: 'hello', did: this.did, name: this.deviceName, ts: Date.now() } satisfies Wire)
+    this.chat.postMessage({ t: 'hello', did: this.did, name: this.deviceName, ts: Date.now(), devId: this.devId } satisfies Wire)
     this.timer = setInterval(() => {
       const now = Date.now()
-      for (const [did, peer] of this.knownPeers) if (now - peer.lastSeen > 6000) this.knownPeers.delete(did)
-      this.transfer.postMessage({ t: 'hello', did: this.did, name: this.deviceName, ts: now } satisfies Wire)
+      for (const [addr, peer] of this.knownPeers) if (now - peer.lastSeen > 6000) this.knownPeers.delete(addr)
+      this.transfer.postMessage({ t: 'hello', did: this.did, name: this.deviceName, ts: now, devId: this.devId } satisfies Wire)
       this.peerHandlers.forEach((h) => h(this.peerList()))
     }, 1000)
   }
@@ -106,13 +114,13 @@ export class P2PTransport implements Transport {
   stop() {
     if (this.timer) clearInterval(this.timer)
     this.timer = null
-    this.transfer.postMessage({ t: 'bye', did: this.did } satisfies Wire)
+    this.transfer.postMessage({ t: 'bye', did: this.did, devId: this.devId } satisfies Wire)
     this.chat.close()
     this.transfer.close()
   }
 
   peerList(): Peer[] {
-    return Array.from(this.knownPeers.values()).filter((p) => p.did !== this.did)
+    return Array.from(this.knownPeers.values()).filter((p) => p.addr !== this.addr)
   }
 
   onEnvelope(handler: (env: Envelope) => void) {
@@ -137,24 +145,26 @@ export class P2PTransport implements Transport {
 
   private onWire(msg: Wire) {
     if (msg.t === 'hello') {
-      if (msg.did !== this.did) {
-        this.knownPeers.set(msg.did, { did: msg.did, name: msg.name, lastSeen: Date.now() })
-        this.transfer.postMessage({ t: 'hello', did: this.did, name: this.deviceName, ts: Date.now() } satisfies Wire)
+      const addr = msg.devId ?? msg.did
+      if (addr !== this.addr) {
+        this.knownPeers.set(addr, { did: msg.did, name: msg.name, addr, lastSeen: Date.now() })
+        this.transfer.postMessage({ t: 'hello', did: this.did, name: this.deviceName, ts: Date.now(), devId: this.devId } satisfies Wire)
       }
       return
     }
     if (msg.t === 'bye') {
-      this.knownPeers.delete(msg.did)
+      this.knownPeers.delete(msg.devId ?? msg.did)
       return
     }
     if (msg.t === 'chunk') {
+      if (msg.to !== this.addr) return // 设备级寻址：同身份的另一台设备不收
       let incoming = this.incoming.get(msg.id)
       if (!incoming) {
         incoming = { from: msg.from, to: msg.to, name: msg.name, mode: msg.mode, chunks: new Array<string | undefined>(msg.total) }
         this.incoming.set(msg.id, incoming)
       }
       if (msg.index >= 0 && msg.index < incoming.chunks.length) incoming.chunks[msg.index] = msg.data
-      this.transfer.postMessage({ t: 'ack', id: msg.id, from: this.did, to: msg.from, index: msg.index } satisfies Wire)
+      this.transfer.postMessage({ t: 'ack', id: msg.id, from: this.addr, to: msg.from, index: msg.index } satisfies Wire)
       if (incoming.chunks.every((c) => c !== undefined)) {
         const joined = incoming.chunks.join('')
         this.fileHandlers.forEach((h) =>
@@ -165,8 +175,9 @@ export class P2PTransport implements Transport {
       return
     }
     if (msg.t === 'ack') {
+      if (msg.to !== this.addr) return
       const state = this.outgoing.get(msg.id)
-      if (!state || state.cancelled || msg.to !== this.did) return
+      if (!state || state.cancelled) return
       if (!state.acked.has(msg.index)) {
         state.acked.add(msg.index)
         while (state.acked.has(state.next)) state.next++
@@ -182,6 +193,7 @@ export class P2PTransport implements Transport {
       return
     }
     if (msg.t === 'cancel') {
+      if (msg.to !== this.addr) return
       const state = this.outgoing.get(msg.id)
       if (state) {
         state.cancelled = true
@@ -200,7 +212,7 @@ export class P2PTransport implements Transport {
     this.transfer.postMessage({
       t: 'chunk',
       id,
-      from: this.did,
+      from: this.addr,
       to: state.to,
       index,
       total: state.chunks.length,
@@ -236,7 +248,7 @@ export class P2PTransport implements Transport {
   }
 
   cancel(id: string, to: string) {
-    this.transfer.postMessage({ t: 'cancel', id, from: this.did, to } satisfies Wire)
+    this.transfer.postMessage({ t: 'cancel', id, from: this.addr, to } satisfies Wire)
     const state = this.outgoing.get(id)
     if (state) {
       state.cancelled = true

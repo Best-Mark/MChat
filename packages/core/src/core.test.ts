@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { fromUtf8, toB64, toHex } from './crypto'
-import { contactDisplayName, contactFromQr, createIdentity, identityFromMnemonic, identityQrPayload, persistIdentity, loadPersistedIdentity, clearPersistedIdentity } from './identity'
+import { contactDisplayName, contactFromQr, createIdentity, identityFromMnemonic, identityQrPayload, parseTransferQr, persistIdentity, loadPersistedIdentity, clearPersistedIdentity, transferQrPayload } from './identity'
+import { getDeviceAddr, getDeviceId } from './device'
 import { clearProfile, emptyProfile, loadProfile, qrAvatarOf, saveProfile } from './profile'
 import { makeId, openMessage, sealMessage, toStored } from './messaging'
 import { createBackup, importBackup } from './backup'
@@ -326,4 +327,44 @@ describe('个人资料（头像/昵称）', () => {
     expect(contactDisplayName({ did: alice.did, alias: alice.shortDid })).toBe(alice.shortDid)
     expect(contactDisplayName({ did: alice.did })).toBe(alice.shortDid)
   })
+})
+
+describe('设备迁移配对与同身份设备传输', () => {
+  it('迁移配对码携带设备地址，坏码被拒，设备 id 本机稳定', async () => {
+    const me = createIdentity()
+    const parsed = parseTransferQr(transferQrPayload(me, '新设备-01', 'dev-1234'))
+    expect(parsed).toMatchObject({ did: me.did, name: '新设备-01', addr: 'dev-1234' })
+    expect(() => parseTransferQr('{"app":"other"}')).toThrow('配对码')
+    expect(() => parseTransferQr('{"app":"nexuschat","kind":"xfer","did":"bad","addr":"x"}')).toThrow()
+    const id1 = await getDeviceId()
+    const id2 = await getDeviceId()
+    expect(id1).toBe(id2)
+    expect(id1).toHaveLength(16)
+    // 会话地址 = 安装标识 + 会话盐：同会话稳定、不等于裸安装标识
+    const addr = await getDeviceAddr()
+    expect(await getDeviceAddr()).toBe(addr)
+    expect(addr.startsWith(`${id1}-`)).toBe(true)
+  })
+
+  it('同一身份两台设备按设备地址互相发现并传输（换设备迁移）', async () => {
+    const factory = makeMockRelayFactory()
+    const me = createIdentity()
+    const oldDevice = new RelayTransport(me.did, '旧设备', ['ws://mock'], factory, 'dev-aaaa')
+    const newDevice = new RelayTransport(me.did, '新设备', ['ws://mock'], factory, 'dev-bbbb')
+    oldDevice.start()
+    newDevice.start()
+    await new Promise((r) => setTimeout(r, 30))
+    const received: { name: string; bytes: Uint8Array }[] = []
+    newDevice.onFile((f) => received.push({ name: f.name, bytes: f.bytes }))
+    await oldDevice.sendFile('dev-bbbb', new Uint8Array([9, 8, 7]), 'nexuschat-backup.json.enc', 'lan', () => {})
+    await new Promise((r) => setTimeout(r, 30))
+    expect(received).toHaveLength(1)
+    expect(Array.from(received[0].bytes)).toEqual([9, 8, 7])
+    // 发现层互认彼此（同 DID 也能区分两台设备）
+    await new Promise((r) => setTimeout(r, 1100))
+    expect(oldDevice.peerList().map((p) => p.addr)).toContain('dev-bbbb')
+    expect(newDevice.peerList().map((p) => p.addr)).toContain('dev-aaaa')
+    oldDevice.stop()
+    newDevice.stop()
+  }, 15000)
 })

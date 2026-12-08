@@ -18,8 +18,8 @@ export type RelaySocketFactory = (url: string) => RelaySocket
 type Wire =
   | { t: 'msg'; env: Envelope }
   | { t: 'msgack'; id: string; from: string; to: string }
-  | { t: 'hello'; did: string; name: string }
-  | { t: 'bye'; did: string }
+  | { t: 'hello'; did: string; name: string; devId?: string }
+  | { t: 'bye'; did: string; devId?: string }
   | { t: 'chunk'; id: string; from: string; to: string; index: number; total: number; data: string; mode: TransferMode; name: string }
   | { t: 'ack'; id: string; from: string; to: string; index: number }
   | { t: 'cancel'; id: string; from: string; to: string }
@@ -69,7 +69,14 @@ export class RelayTransport implements Transport {
     private deviceName: string,
     private relayUrls: string[],
     private factory: RelaySocketFactory = defaultFactory,
+    /** 设备级标识：同身份多台设备互相区分；缺省回落 did（旧调用方行为不变） */
+    readonly devId?: string,
   ) {}
+
+  /** 设备级地址：发现与传输帧的收发标识 */
+  get addr(): string {
+    return this.devId ?? this.did
+  }
 
   start() {
     this.stopped = false
@@ -77,8 +84,8 @@ export class RelayTransport implements Transport {
     this.timer = setInterval(() => {
       if (this.stopped) return
       const now = Date.now()
-      for (const [did, peer] of this.knownPeers) if (now - peer.lastSeen > 8000) this.knownPeers.delete(did)
-      this.publish(PEER_TOPIC, { t: 'hello', did: this.did, name: this.deviceName })
+      for (const [addr, peer] of this.knownPeers) if (now - peer.lastSeen > 8000) this.knownPeers.delete(addr)
+      this.publish(PEER_TOPIC, { t: 'hello', did: this.did, name: this.deviceName, devId: this.devId })
       this.peerHandlers.forEach((h) => h(this.peerList()))
     }, 1000)
   }
@@ -87,7 +94,7 @@ export class RelayTransport implements Transport {
     this.stopped = true
     if (this.timer) clearInterval(this.timer)
     this.timer = null
-    this.publish(PEER_TOPIC, { t: 'bye', did: this.did })
+    this.publish(PEER_TOPIC, { t: 'bye', did: this.did, devId: this.devId })
     for (const s of this.sockets) s.close()
     this.sockets = []
   }
@@ -97,8 +104,9 @@ export class RelayTransport implements Transport {
     this.sockets.push(socket)
     socket.onopen = () => {
       socket.send(JSON.stringify({ type: 'subscribe', topic: topicOf(this.did) }))
+      socket.send(JSON.stringify({ type: 'subscribe', topic: topicOf(this.addr) })) // 传输帧走设备级地址
       socket.send(JSON.stringify({ type: 'subscribe', topic: PEER_TOPIC }))
-      socket.send(JSON.stringify({ type: 'publish', topic: PEER_TOPIC, payload: { t: 'hello', did: this.did, name: this.deviceName } }))
+      socket.send(JSON.stringify({ type: 'publish', topic: PEER_TOPIC, payload: { t: 'hello', did: this.did, name: this.deviceName, devId: this.devId } }))
     }
     socket.onmessage = (event) => {
       try {
@@ -121,7 +129,7 @@ export class RelayTransport implements Transport {
   }
 
   peerList(): Peer[] {
-    return Array.from(this.knownPeers.values()).filter((p) => p.did !== this.did)
+    return Array.from(this.knownPeers.values()).filter((p) => p.addr !== this.addr)
   }
 
   onEnvelope(handler: (env: Envelope) => void) { this.envelopeHandlers.push(handler) }
@@ -135,11 +143,12 @@ export class RelayTransport implements Transport {
 
   private onWire(msg: Wire) {
     if (msg.t === 'hello') {
-      if (msg.did !== this.did) this.knownPeers.set(msg.did, { did: msg.did, name: msg.name, lastSeen: Date.now() })
+      const addr = msg.devId ?? msg.did
+      if (addr !== this.addr) this.knownPeers.set(addr, { did: msg.did, name: msg.name, addr, lastSeen: Date.now() })
       return
     }
     if (msg.t === 'bye') {
-      this.knownPeers.delete(msg.did)
+      this.knownPeers.delete(msg.devId ?? msg.did)
       return
     }
     if (msg.t === 'msg') {
@@ -156,13 +165,14 @@ export class RelayTransport implements Transport {
       return
     }
     if (msg.t === 'chunk') {
+      if (msg.to !== this.addr) return // 设备级寻址：同身份的另一台设备不收
       let incoming = this.incoming.get(msg.id)
       if (!incoming) {
         incoming = { from: msg.from, to: msg.to, name: msg.name, mode: msg.mode, chunks: new Array<string | undefined>(msg.total) }
         this.incoming.set(msg.id, incoming)
       }
       if (msg.index >= 0 && msg.index < incoming.chunks.length) incoming.chunks[msg.index] = msg.data
-      this.publish(topicOf(msg.from), { t: 'ack', id: msg.id, from: this.did, to: msg.from, index: msg.index })
+      this.publish(topicOf(msg.from), { t: 'ack', id: msg.id, from: this.addr, to: msg.from, index: msg.index })
       if (incoming.chunks.every((c) => c !== undefined)) {
         this.fileHandlers.forEach((h) => h({
           id: msg.id,
@@ -178,7 +188,7 @@ export class RelayTransport implements Transport {
     }
     if (msg.t === 'ack') {
       const state = this.outgoing.get(msg.id)
-      if (!state || state.cancelled || msg.to !== this.did) return
+      if (!state || state.cancelled || msg.to !== this.addr) return
       if (!state.acked.has(msg.index)) {
         state.acked.add(msg.index)
         while (state.acked.has(state.next)) state.next++
@@ -193,6 +203,7 @@ export class RelayTransport implements Transport {
       return
     }
     if (msg.t === 'cancel') {
+      if (msg.to !== this.addr) return
       const state = this.outgoing.get(msg.id)
       if (state) {
         state.cancelled = true
@@ -209,7 +220,7 @@ export class RelayTransport implements Transport {
     const index = state.next
     if (index >= state.chunks.length) return
     this.publish(topicOf(state.to), {
-      t: 'chunk', id, from: this.did, to: state.to, index, total: state.chunks.length,
+      t: 'chunk', id, from: this.addr, to: state.to, index, total: state.chunks.length,
       data: state.chunks[index], mode: state.mode, name: state.name,
     })
   }
@@ -229,7 +240,7 @@ export class RelayTransport implements Transport {
   pause(id: string) { const state = this.outgoing.get(id); if (state) state.paused = true }
   resume(id: string) { const state = this.outgoing.get(id); if (state) { state.paused = false; this.sendNext(id) } }
   cancel(id: string, to: string) {
-    this.publish(topicOf(to), { t: 'cancel', id, from: this.did, to })
+    this.publish(topicOf(to), { t: 'cancel', id, from: this.addr, to })
     const state = this.outgoing.get(id)
     if (state) { state.cancelled = true; this.outgoing.delete(id); state.reject(new Error('传输已取消')) }
     this.incoming.delete(id)

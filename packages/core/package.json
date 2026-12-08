@@ -11,6 +11,7 @@
     "./applock": "./src/applock.ts",
     "./backup": "./src/backup.ts",
     "./crypto": "./src/crypto.ts",
+    "./device": "./src/device.ts",
     "./identity": "./src/identity.ts",
     "./messaging": "./src/messaging.ts",
     "./outbox": "./src/outbox.ts",

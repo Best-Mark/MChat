@@ -117,6 +117,36 @@ export function contactDisplayName(c: { did: string; alias?: string; nickname?: 
   return c.alias || short
 }
 
+/**
+ * 设备迁移配对码：新设备展示、旧设备识别，确定对端后直传聊天记录。
+ * 只含 DID、设备名与设备地址（公开信息），不含任何密钥。
+ */
+export function transferQrPayload(identity: IdentityMaterial, deviceName: string, devId: string): string {
+  return JSON.stringify({
+    app: 'nexuschat',
+    v: 1,
+    kind: 'xfer',
+    did: identity.did,
+    name: deviceName.slice(0, 32),
+    addr: devId,
+  })
+}
+
+export type TransferPairing = { did: string; name: string; addr: string }
+
+export function parseTransferQr(payload: string): TransferPairing {
+  const data = JSON.parse(payload.trim()) as Record<string, unknown>
+  if (data.app !== 'nexuschat' || data.kind !== 'xfer' || typeof data.did !== 'string' || typeof data.addr !== 'string' || !data.addr) {
+    throw new Error('这不是 NexusChat 设备迁移配对码')
+  }
+  parseDid(data.did) // 校验 DID 合法
+  return {
+    did: data.did,
+    name: typeof data.name === 'string' && data.name ? data.name.slice(0, 32) : shortDid(data.did),
+    addr: data.addr.slice(0, 64),
+  }
+}
+
 export function identityFingerprint(identity: IdentityMaterial): string {
   return fingerprint(identity.edPub)
 }

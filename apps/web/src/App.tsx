@@ -2,7 +2,9 @@ import { Fragment, useCallback, useEffect, useRef, useState, type PointerEvent a
 import { QRCodeSVG } from 'qrcode.react'
 import { Landing } from './components/Landing'
 import { Onboarding } from './components/Onboarding'
+import { QrScanner } from './components/QrScanner'
 import { createBackup, importBackup, recordToStored } from '@nexuschat/core/backup'
+import { getDeviceAddr } from '@nexuschat/core/device'
 import {
   changeLockPassword, getLockStatus, passwordStrengthError, setBiometricEnabled, setLocalLock,
   unlockWithBiometric, unlockWithPassword, type LockStatus,
@@ -16,8 +18,11 @@ import {
   identityFingerprint,
   identityQrPayload,
   loadPersistedIdentity,
+  parseTransferQr,
   persistIdentity,
+  transferQrPayload,
   type IdentityMaterial,
+  type TransferPairing,
 } from '@nexuschat/core/identity'
 import { emptyProfile, loadProfile, qrAvatarOf, saveProfile, type Profile } from '@nexuschat/core/profile'
 import { makeId, openMessage, sealMessage, toStored } from '@nexuschat/core/messaging'
@@ -25,11 +30,11 @@ import { bindOutbox, enqueueOutbox } from '@nexuschat/core/outbox'
 import { getBiometricStore } from '@nexuschat/core/platform'
 import { RelayTransport } from '@nexuschat/core/relay-transport'
 import { P2PTransport, type ReceivedFile, type Transport } from '@nexuschat/core/transport'
-import type { Contact, PlainMessage, StoredMessage, TransferMode } from '@nexuschat/core/types'
+import type { Contact, PlainMessage, StoredMessage } from '@nexuschat/core/types'
 import { burnMessages, listContacts, listMessages, putContact, putMessage } from '@nexuschat/core/vault'
 
 type Tab = 'chats' | 'contacts' | 'me'
-type PeerView = { did: string; name: string; lastSeen: number }
+type PeerView = { did: string; name: string; addr: string; lastSeen: number }
 type Toast = { text: string; kind?: 'ok' | 'error' }
 
 const TABS: { id: Tab; icon: string; label: string }[] = [
@@ -79,11 +84,13 @@ export default function App() {
   const [draft, setDraft] = useState('')
   const [peers, setPeers] = useState<PeerView[]>([])
   const [toast, setToast] = useState<Toast | null>(null)
-  const [sheet, setSheet] = useState<'add' | 'qr' | 'logout' | 'media' | 'lock' | 'profile' | null>(null)
+  const [sheet, setSheet] = useState<'add' | 'qr' | 'logout' | 'media' | 'lock' | 'profile' | 'identity' | 'xfer' | null>(null)
   const [didInput, setDidInput] = useState('')
   const [aliasInput, setAliasInput] = useState('')
-  const [mode, setMode] = useState<TransferMode>('lan')
-  const [target, setTarget] = useState('')
+  /** 设备迁移：本机会话地址 + 扫到的新设备配对 */
+  const [devAddr, setDevAddr] = useState('')
+  const [pair, setPair] = useState<TransferPairing | null>(null)
+  const [scanOpen, setScanOpen] = useState(false)
   const [progress, setProgress] = useState(0)
   const [transferId, setTransferId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -108,7 +115,6 @@ export default function App() {
   const [entered, setEntered] = useState(false)
   /** 「我的」二级页：菜单层级，点进去再操作 */
   const [subView, setSubView] = useState<'backup' | 'transfer' | null>(null)
-  const [transferStep, setTransferStep] = useState(1)
   const [inputMode, setInputMode] = useState<'text' | 'voice'>('text')
   const [emojiOpen, setEmojiOpen] = useState(false)
   const [recording, setRecording] = useState(false)
@@ -189,16 +195,18 @@ export default function App() {
     identityRef.current = me
     setIdentity(me)
     setProfile(await loadProfile())
+    const addr = await getDeviceAddr()
+    setDevAddr(addr)
     await reload(me)
     if (!transport.current) {
-      const deviceName = `设备-${toHex(randomBytes(3))}`
+      const deviceName = `设备-${addr.slice(-6).toUpperCase()}`
       const relayUrls = String(import.meta.env.VITE_RELAY_URLS ?? '')
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean)
       const t: Transport = relayUrls.length
-        ? new RelayTransport(me.did, deviceName, relayUrls)
-        : new P2PTransport(me.did, deviceName)
+        ? new RelayTransport(me.did, deviceName, relayUrls, undefined, addr)
+        : new P2PTransport(me.did, deviceName, addr)
       transport.current = t
       bindOutbox(t, me.vaultKey) // ACK 出队 + 对端上线自动补发未确认信封
       t.onPeers((list) => setPeers(list))
@@ -590,16 +598,51 @@ export default function App() {
     }
   }
 
+  async function copyText(text: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(text)
+      showToast(`${label}已复制`, 'ok')
+    } catch {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      try {
+        document.execCommand('copy')
+        showToast(`${label}已复制`, 'ok')
+      } catch {
+        showToast('复制失败，请长按手动复制', 'error')
+      }
+      document.body.removeChild(ta)
+    }
+  }
+
+  /** 扫描/粘贴新设备的配对码：确定对端后自动等待上线 */
+  function onScanResult(text: string) {
+    try {
+      const parsed = parseTransferQr(text)
+      if (parsed.addr === devAddr) throw new Error('这是本设备的配对码')
+      setPair(parsed)
+      setScanOpen(false)
+      showToast(`已识别 ${parsed.name}`, 'ok')
+    } catch (e) {
+      showToast((e as Error).message, 'error')
+    }
+  }
+
   async function startTransfer() {
-    if (!identity || !target || busy) return
+    if (!identity || !pair || busy) return
     setBusy(true)
     setProgress(0)
     const id = makeId()
     setTransferId(id)
-    addLog(`开始${mode === 'lan' ? '局域网' : '蓝牙'}传输`)
+    setSheet(null)
+    addLog(`开始传输到 ${pair.name}`)
     try {
       const { bytes } = await createBackup(messages, identity)
-      await transport.current?.sendFile(target, bytes, 'nexuschat-backup.json.enc', mode, (ratio) => setProgress(ratio), id)
+      await transport.current?.sendFile(pair.addr, bytes, 'nexuschat-backup.json.enc', 'lan', (ratio) => setProgress(ratio), id)
       addLog('传输完成，接收端已自动进入导入校验')
       showToast('备份已发送，接收端正在校验', 'ok')
     } catch (e) {
@@ -797,10 +840,10 @@ export default function App() {
       ) : subView === 'backup' ? (
         <div className="content">
           <div className="chat-head">
-            <button className="icon-btn" onClick={() => setSubView(null)}>‹</button>
+            <button className="icon-btn" onClick={() => setSubView('transfer')}>‹</button>
             <div className="grow">
-              <div className="title-line">聊天记录导入导出</div>
-              <div className="sub-line">我的 · 数据备份</div>
+              <div className="title-line">备份文件</div>
+              <div className="sub-line">聊天记录迁移 · 文件方式</div>
             </div>
           </div>
           <div className="card">
@@ -825,85 +868,81 @@ export default function App() {
       ) : subView === 'transfer' ? (
         <div className="content">
           <div className="chat-head">
-            <button className="icon-btn" onClick={() => setSubView(null)}>‹</button>
+            <button className="icon-btn" onClick={() => { setSubView(null); setPair(null) }}>‹</button>
             <div className="grow">
-              <div className="title-line">设备传输</div>
-              <div className="sub-line">我的 · 按步骤完成</div>
+              <div className="title-line">聊天记录迁移</div>
+              <div className="sub-line">两台设备各做一步 · 不经任何服务器</div>
             </div>
           </div>
-          <div className="wizard-steps">
-            <div className={`wizard-step ${transferStep === 1 ? 'active' : transferStep > 1 ? 'done' : ''}`}><b>1</b>通道</div>
-            <div className={`wizard-step ${transferStep === 2 ? 'active' : transferStep > 2 ? 'done' : ''}`}><b>2</b>设备</div>
-            <div className={`wizard-step ${transferStep === 3 ? 'active' : ''}`}><b>3</b>发送</div>
+          <div className="card">
+            <div className="row between">
+              <div className="title-line">接收 · 新设备展示此码</div>
+              <span className="chip">第 1 步</span>
+            </div>
+            <p className="muted small" style={{ lineHeight: 1.7 }}>把这台设备当作新设备时，让旧设备扫描下面的配对码。</p>
+            <div className="qr-wrap" style={{ margin: '12px auto 10px', display: 'table' }}>
+              <QRCodeSVG value={devAddr && identity ? transferQrPayload(identity, `设备-${devAddr.slice(-6).toUpperCase()}`, devAddr) : 'nexuschat'} size={196} level="M" />
+            </div>
+            <div className="row between">
+              <span className="small muted ellipsis">配对码仅本次运行有效 · 不含密钥</span>
+              <button className="btn slim" onClick={() => copyText(devAddr && identity ? transferQrPayload(identity, `设备-${devAddr.slice(-6).toUpperCase()}`, devAddr) : '', '配对码')}>复制</button>
+            </div>
           </div>
-          {transferStep === 1 && (
-            <>
-              <div className="section-title">第 1 步 · 选择传输方式</div>
-              <div className="segmented">
-                <button className={mode === 'lan' ? 'active' : ''} onClick={() => setMode('lan')}>局域网 · mDNS/TLS</button>
-                <button className={mode === 'bt' ? 'active' : ''} onClick={() => setMode('bt')}>蓝牙 · SPP/OBEX</button>
-              </div>
-              <div className="card">
-                <div className="title-line">{mode === 'lan' ? '局域网传输' : '蓝牙传输'}</div>
-                <p className="muted small" style={{ lineHeight: 1.7 }}>
-                  {mode === 'lan'
-                    ? '同一 Wi-Fi 下的设备直传，速度快，不经过任何服务器。'
-                    : '近距离蓝牙传输，无需同一网络，速度较慢但更灵活。'}
-                </p>
-              </div>
-              <button className="btn primary" onClick={() => setTransferStep(2)}>下一步 · 选择设备</button>
-            </>
-          )}
-          {transferStep === 2 && (
-            <>
-              <div className="section-title">第 2 步 · 选择接收设备</div>
-              <div className="card">
-                {peers.map((p) => (
-                  <button className="list-item" style={{ marginTop: 10, marginBottom: 0, borderColor: target === p.did ? 'var(--accent)' : undefined }} key={p.did} onClick={() => setTarget(p.did)}>
-                    <div className="grow"><div className="title-line">{p.name}</div><div className="sub-line mono ellipsis">{p.did.slice(0, 26)}…</div></div>
-                    {target === p.did && <span className="chip">✓ 已选择</span>}
-                  </button>
-                ))}
-                {peers.length === 0 && <p className="muted small">未发现设备。请让对方打开 NexusChat，并保持在同一网络 / 附近。</p>}
-              </div>
-              <button className="btn primary" disabled={!target} onClick={() => setTransferStep(3)}>下一步 · 确认发送</button>
-              <div style={{ height: 12 }} />
-              <button className="btn" onClick={() => setTransferStep(1)}>上一步</button>
-            </>
-          )}
-          {transferStep === 3 && (
-            <>
-              <div className="section-title">第 3 步 · 发送</div>
-              <div className="card">
-                <div className="row between"><span className="small muted">传输方式</span><span className="chip">{mode === 'lan' ? '局域网' : '蓝牙'}</span></div>
-                <div className="row between" style={{ marginTop: 10 }}>
-                  <span className="small muted">接收设备</span>
-                  <span className="small">{peers.find((p) => p.did === target)?.name ?? '—'}</span>
-                </div>
-              </div>
-              <button className="btn violet" disabled={!target || busy} onClick={() => void startTransfer()}>发送加密备份</button>
-              {transferId && (
-                <div className="card">
-                  <div className="row between small"><span>传输进度 {Math.round(progress * 100)}%</span><span className="muted">{mode === 'lan' ? 'LAN' : 'BT'}</span></div>
-                  <div className="progress"><i style={{ width: `${progress * 100}%` }} /></div>
-                  <div className="row">
-                    <button className="btn slim" onClick={() => transport.current?.pause(transferId)}>模拟断连</button>
-                    <button className="btn slim primary" onClick={() => transport.current?.resume(transferId)}>重新连接</button>
-                    <button className="btn slim danger" onClick={() => { transport.current?.cancel(transferId, target); setTransferId(null); setBusy(false) }}>取消</button>
+          <div className="card">
+            <div className="row between">
+              <div className="title-line">发送 · 旧设备扫码</div>
+              <span className="chip">第 2 步</span>
+            </div>
+            <p className="muted small" style={{ lineHeight: 1.7 }}>把这台设备当作旧设备时，扫描新设备上的配对码，确认后自动传输。</p>
+            {pair ? (
+              <div style={{ marginTop: 10 }}>
+                <div className="row between">
+                  <div className="grow">
+                    <div className="title-line">{pair.name}</div>
+                    <div className="sub-line mono ellipsis">{pair.did.slice(0, 30)}…</div>
                   </div>
+                  {peers.some((p) => p.addr === pair.addr)
+                    ? <span className="chip">已上线</span>
+                    : <span className="chip warn">等待上线…</span>}
                 </div>
-              )}
-              <div className="card">
-                <div className="title-line">传输日志</div>
-                {log.length ? log.map((l, i) => <div className="small muted" key={i}>{l}</div>) : <span className="small muted">暂无记录</span>}
+                <button
+                  className="btn primary"
+                  style={{ marginTop: 12 }}
+                  disabled={!peers.some((p) => p.addr === pair.addr) || busy}
+                  onClick={() => setSheet('xfer')}
+                >{busy ? '传输中…' : `发送 ${messages.length} 条聊天记录`}</button>
+                <div style={{ height: 8 }} />
+                <button className="btn" onClick={() => setPair(null)}>重新识别</button>
               </div>
-              <p className="muted small" style={{ lineHeight: 1.7 }}>
-                发送的始终是经身份封印与签名的 .json.enc 文件；接收端收到后自动进入导入校验，身份不匹配会被拒绝。
-              </p>
-              <div style={{ height: 12 }} />
-              <button className="btn" onClick={() => setTransferStep(2)}>上一步</button>
-            </>
-          )}
+            ) : (
+              <button className="btn primary" style={{ marginTop: 10 }} onClick={() => setScanOpen(true)}>扫描 / 粘贴配对码</button>
+            )}
+            {transferId && (
+              <div style={{ marginTop: 12 }}>
+                <div className="row between small"><span>传输进度 {Math.round(progress * 100)}%</span><span className="muted">直传</span></div>
+                <div className="progress"><i style={{ width: `${progress * 100}%` }} /></div>
+                <div className="row">
+                  <button className="btn slim" onClick={() => transport.current?.pause(transferId)}>暂停</button>
+                  <button className="btn slim primary" onClick={() => transport.current?.resume(transferId)}>继续</button>
+                  <button className="btn slim danger" onClick={() => { transport.current?.cancel(transferId, pair?.addr ?? ''); setTransferId(null); setBusy(false) }}>取消</button>
+                </div>
+              </div>
+            )}
+            {log.length > 0 && (
+              <div style={{ marginTop: 12 }}>
+                {log.map((l, i) => <div className="small muted" key={i}>{l}</div>)}
+              </div>
+            )}
+          </div>
+          <div className="card">
+            <div className="row between">
+              <div className="grow">
+                <div className="title-line">备份文件</div>
+                <div className="sub-line">没有第二台设备时，用加密文件迁移</div>
+              </div>
+              <button className="btn slim" onClick={() => setSubView('backup')}>使用备份文件</button>
+            </div>
+          </div>
         </div>
       ) : (
         <div className="content">
@@ -979,15 +1018,13 @@ export default function App() {
                 头像与昵称只保存在本机，添加联系人时随公钥二维码点对点交换，不经任何服务器。
               </p>
               <div className="section-title">身份</div>
-              <div className="card accent">
-                <div className="title-line">身份 · 密钥即账号</div>
-                <div className="divider" />
-                <div className="small muted">DID</div>
-                <div className="mono small" style={{ wordBreak: 'break-all', marginTop: 6 }}>{identity.did}</div>
-                <div className="divider" />
-                <div className="row between"><span className="small muted">公钥指纹</span><span className="mono small">{identityFingerprint(identity)}</span></div>
-                <div className="row between" style={{ marginTop: 10 }}><span className="small muted">在线设备</span><span className="chip">{peers.length} 台</span></div>
-              </div>
+              <button className="list-item" onClick={() => setSheet('identity')}>
+                <div className="grow">
+                  <div className="title-line">身份 · 密钥即账号</div>
+                  <div className="sub-line">DID、公钥指纹 · 点击查看与复制</div>
+                </div>
+                <span className="muted">›</span>
+              </button>
               {identity.mnemonic && (
                 <div className="card">
                   <div className="row between">
@@ -1024,17 +1061,10 @@ export default function App() {
               </div>
 
               <div className="section-title">数据与传输</div>
-              <button className="list-item" onClick={() => setSubView('backup')}>
+              <button className="list-item" onClick={() => { setSubView('transfer'); setPair(null); setProgress(0) }}>
                 <div className="grow">
-                  <div className="title-line">聊天记录导入导出</div>
-                  <div className="sub-line">备份文件不含任何密钥 · 可跨设备迁移</div>
-                </div>
-                <span className="muted">›</span>
-              </button>
-              <button className="list-item" onClick={() => { setSubView('transfer'); setTransferStep(1) }}>
-                <div className="grow">
-                  <div className="title-line">设备传输</div>
-                  <div className="sub-line">局域网 / 蓝牙 直传加密备份 · 分步完成</div>
+                  <div className="title-line">聊天记录迁移</div>
+                  <div className="sub-line">新设备展示配对码 · 旧设备扫码自动传</div>
                 </div>
                 <span className="muted">›</span>
               </button>
@@ -1081,6 +1111,47 @@ export default function App() {
             </p>
             <div style={{ height: 16 }} />
             <button className="btn primary" disabled={lockBusy} onClick={() => void saveProfileForm()}>{lockBusy ? '保存中…' : '保存'}</button>
+          </div>
+        </div>
+      )}
+
+      {scanOpen && (
+        <QrScanner onResult={onScanResult} onClose={() => setScanOpen(false)} />
+      )}
+
+      {sheet === 'identity' && (
+        <div className="sheet-mask" onClick={() => setSheet(null)}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="grabber" />
+            <h3>身份 · 密钥即账号</h3>
+            <p className="muted small">没有账号体系，这串公钥就是你的身份。助记词可恢复它，DID 可公开。</p>
+            <label>DID</label>
+            <div className="row" style={{ alignItems: 'flex-start' }}>
+              <div className="mono small grow" style={{ wordBreak: 'break-all', lineHeight: 1.7 }}>{identity.did}</div>
+            </div>
+            <button className="btn slim" style={{ marginTop: 10 }} onClick={() => void copyText(identity.did, 'DID')}>复制 DID</button>
+            <div className="divider" />
+            <label>公钥指纹</label>
+            <div className="mono small">{identityFingerprint(identity)}</div>
+            <button className="btn slim" style={{ marginTop: 10 }} onClick={() => void copyText(identityFingerprint(identity), '公钥指纹')}>复制指纹</button>
+            <div className="divider" />
+            <div className="row between"><span className="small muted">在线设备</span><span className="chip">{peers.length} 台</span></div>
+          </div>
+        </div>
+      )}
+
+      {sheet === 'xfer' && pair && (
+        <div className="modal-mask" onClick={() => setSheet(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="row"><span className="chip">设备迁移</span></div>
+            <h3 style={{ marginTop: 14 }}>发送到「{pair.name}」</h3>
+            <p className="muted small" style={{ lineHeight: 1.7 }}>
+              将把本机 {messages.length} 条聊天记录加密直传到对方设备，对方收到后自动导入。文件经身份封印，其他身份无法解密。
+            </p>
+            <div className="row" style={{ marginTop: 16 }}>
+              <button className="btn" onClick={() => setSheet(null)}>取消</button>
+              <button className="btn primary" disabled={busy} onClick={() => void startTransfer()}>{busy ? '传输中…' : '确认发送'}</button>
+            </div>
           </div>
         </div>
       )}
