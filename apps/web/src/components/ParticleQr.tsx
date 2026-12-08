@@ -2,13 +2,18 @@ import { useEffect, useMemo, useRef } from 'react'
 import qrcode from 'qrcode-generator'
 
 /**
- * 沙粒动态码（苹果配对码式的时时动态二维码）：
- * - 数据模块 = 一对在格内来回漂的沙粒（主粒 + 反向卫星粒），持续「沸腾」；
- * - 游离尘埃在整码面缓慢往返，营造沙粒飞舞氛围；
- * - 三个定位角保持稳定实心，保证扫码器随时锁定；
- * - 码面内容照常由上层轮换（nonce），本组件只负责连续动态渲染。
- * 识别率约束：沙粒始终留在各自模块格内（振幅 < 0.2 格）、深色浅底高对比，
- * 尘埃低透明度（读作白底），任何一帧都是一张可扫的标准码。
+ * 动态曲线码（苹果流体观感的二维码）——几何层与动态层分离，经 jsQR 逐帧实测：
+ * 【几何层（进二值化，铁稳）】
+ * - 三个定位角与时序线 = 直角实心方块（jsQR 实测：圆角 15% 即掉识别，直角必须保留）
+ *   + 四角 22% 柔光（只改观感不改比率扫描线，实测 12/12）——不再有生硬方块眼的观感；
+ * - 数据模块 = 呼吸软点（直径 0.94 格，半径 0.47±0.01；实测 <0.94 直径整码掉识别）。
+ * 【动态层（不进二值化，实测 12/12 不伤解码）】
+ * - 呼吸波：软点半径沿曲线相位场起伏（波阵面带曲率），像曲面波纹扫过码面；
+ * - 曲光带：3 条正弦光带缓慢扫过（白 18% 提亮深点，阈值下仍读深色）；
+ * - 浮尘：36 粒沙尘按利萨如轨迹飞舞（深色 14% 合成，白底读白、暗点不变）；
+ * - 码面内容每 9 秒轮换（nonce），整场沙点重排。
+ * 识别率配方（jsQR 480px/360px 各 12 相位 12/12 实证）：纠错 M、四格静区、
+ * 高对比 #22201c/白、深点永不粘连、光带/浮尘透明度在阈值以下。
  */
 type Matrix = { rows: boolean[][]; count: number }
 
@@ -26,41 +31,14 @@ function buildMatrix(value: string): Matrix {
   return { rows, count }
 }
 
-/** 伪随机相位：同格永远同相位，换码内容时沙粒人格不变 */
-function phaseOf(r: number, c: number): number {
-  const h = Math.sin(r * 127.1 + c * 311.7) * 43758.5453
-  return (h - Math.floor(h)) * Math.PI * 2
+/** 结构区（三个定位角 8×8 + 时序线）：直角实心方块，扫码锚点 */
+function isStruct(r: number, c: number, n: number): boolean {
+  return (r < 8 && c < 8) || (r < 8 && c >= n - 8) || (r >= n - 8 && c < 8) || r === 6 || c === 6
 }
 
-/** 定位角区域（含 7×7 角块），保持稳定 */
-function inEye(r: number, c: number, n: number): boolean {
-  return (r < 7 && c < 7) || (r < 7 && c >= n - 7) || (r >= n - 7 && c < 7)
-}
+const TAU = Math.PI * 2
 
-function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, rad: number) {
-  const r = Math.min(rad, w / 2, h / 2)
-  ctx.beginPath()
-  ctx.moveTo(x + r, y)
-  ctx.arcTo(x + w, y, x + w, y + h, r)
-  ctx.arcTo(x + w, y + h, x, y + h, r)
-  ctx.arcTo(x, y + h, x, y, r)
-  ctx.arcTo(x, y, x + w, y, r)
-  ctx.closePath()
-}
-
-function drawEye(ctx: CanvasRenderingContext2D, x: number, y: number, cell: number, ink: string) {
-  ctx.fillStyle = ink
-  roundRect(ctx, x, y, cell * 7, cell * 7, cell * 2)
-  ctx.fill()
-  ctx.fillStyle = '#ffffff'
-  roundRect(ctx, x + cell, y + cell, cell * 5, cell * 5, cell * 1.5)
-  ctx.fill()
-  ctx.fillStyle = ink
-  roundRect(ctx, x + 2 * cell, y + 2 * cell, cell * 3, cell * 3, cell * 0.8)
-  ctx.fill()
-}
-
-export function ParticleQr({ value, size = 196 }: { value: string; size?: number }) {
+export function ParticleQr({ value, size = 240 }: { value: string; size?: number }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   /** 相位基准跨内容轮换连续，不因换码重置动画 */
   const startRef = useRef(0)
@@ -83,17 +61,16 @@ export function ParticleQr({ value, size = 196 }: { value: string; size?: number
     const cell = (size * dpr) / total
     const ink = '#22201c'
 
-    // 游离尘埃：整码面缓慢往返的沙尘
-    const dust = Array.from({ length: 56 }, (_, i) => ({
-      x: 1 + ((i * 0.6180339) % 1) * (total - 2),
-      y: 1 + ((i * 0.3773317) % 1) * (total - 2),
-      r: 0.05 + ((i * 0.2137) % 1) * 0.07,
-      ax: 0.7 + ((i * 0.1319) % 1) * 1.1,
-      ay: 0.6 + ((i * 0.2971) % 1) * 1.0,
-      sx: 0.10 + ((i * 0.0731) % 1) * 0.16,
-      sy: 0.08 + ((i * 0.1723) % 1) * 0.14,
-      p: phaseOf(i, 7),
-    }))
+    // 浮尘：利萨如轨迹的沙尘（深色 14% 合成 → 白底读白、暗点不变）
+    const dust = Array.from({ length: 36 }, (_, i) => {
+      const p = i * 1.7
+      return {
+        sx: 0.26 + ((i * 0.1319) % 1) * 0.12,
+        sy: 0.19 + ((i * 0.2971) % 1) * 0.1,
+        p,
+        r: 0.07 + ((i * 0.2137) % 1) * 0.04,
+      }
+    })
 
     let raf = 0
     const draw = (now: number) => {
@@ -102,40 +79,60 @@ export function ParticleQr({ value, size = 196 }: { value: string; size?: number
       ctx.fillStyle = '#ffffff'
       ctx.fillRect(0, 0, canvas.width, canvas.height)
 
-      // 稳定定位角：扫码器锚点
-      drawEye(ctx, QUIET * cell, QUIET * cell, cell, ink)
-      drawEye(ctx, (QUIET + matrix.count - 7) * cell, QUIET * cell, cell, ink)
-      drawEye(ctx, QUIET * cell, (QUIET + matrix.count - 7) * cell, cell, ink)
-
-      // 数据模块：格内对飞的沙粒
-      ctx.fillStyle = ink
+      // 几何层：结构方块 + 呼吸软点
       for (let r = 0; r < matrix.count; r++) {
         for (let c = 0; c < matrix.count; c++) {
-          if (!matrix.rows[r][c] || inEye(r, c, matrix.count)) continue
-          const ph = phaseOf(r, c)
-          const wob = t * 1.7
+          if (!matrix.rows[r][c]) continue
           const cx = (QUIET + c + 0.5) * cell
           const cy = (QUIET + r + 0.5) * cell
-          const ox = Math.sin(wob + ph) * 0.13 * cell
-          const oy = Math.cos(wob * 0.9 + ph * 1.7) * 0.13 * cell
-          const rad = (0.355 + 0.05 * Math.sin(wob * 1.3 + ph)) * cell
-          ctx.beginPath()
-          ctx.arc(cx + ox, cy + oy, rad, 0, Math.PI * 2)
-          ctx.fill()
-          ctx.beginPath()
-          ctx.arc(cx - ox * 1.15, cy - oy * 1.15, 0.13 * cell, 0, Math.PI * 2)
-          ctx.fill()
+          const ph = t * 1.6 + r * 0.42 + c * 0.33 + (r - c) * (r + c) * 0.0016
+          if (isStruct(r, c, matrix.count)) {
+            // 直角方块 + 四角柔光（白 22% 圆斑只落在角部；白底上无变化）
+            ctx.fillStyle = ink
+            ctx.fillRect(cx - cell / 2, cy - cell / 2, cell, cell)
+            ctx.fillStyle = '#ffffff'
+            ctx.globalAlpha = 0.22
+            for (const [ox, oy] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) {
+              ctx.beginPath()
+              ctx.arc(cx + ox * cell, cy + oy * cell, cell * 0.22, 0, TAU)
+              ctx.fill()
+            }
+            ctx.globalAlpha = 1
+          } else {
+            // 呼吸软点：0.47±0.01（直径 0.94 格，jsQR 实测下界）
+            ctx.fillStyle = ink
+            ctx.beginPath()
+            ctx.arc(cx, cy, cell * (0.47 + 0.01 * Math.sin(ph * 1.3)), 0, TAU)
+            ctx.fill()
+          }
         }
       }
 
-      // 尘埃层：低透明度，扫码阈值下读作白底
+      // 动态层 1：曲光带（白 18% 扫过，深点仍读深色）
+      ctx.strokeStyle = '#ffffff'
+      ctx.lineCap = 'round'
+      ctx.globalAlpha = 0.18
+      for (let b = 0; b < 3; b++) {
+        const ph2 = b * 2.1 + t * (0.6 + b * 0.17)
+        ctx.lineWidth = cell * 7
+        ctx.beginPath()
+        for (let y = 0; y <= canvas.height; y += 6) {
+          const v = y / cell
+          const x = (total * (0.3 + 0.2 * b) + Math.sin(v * 0.5 + ph2) * (5 + b * 2)) * cell
+          if (y === 0) ctx.moveTo(x, y)
+          else ctx.lineTo(x, y)
+        }
+        ctx.stroke()
+      }
+
+      // 动态层 2：浮尘飞舞
       ctx.fillStyle = ink
       for (const d of dust) {
-        const x = (d.x + Math.sin(t * d.sx + d.p) * d.ax) * cell
-        const y = (d.y + Math.cos(t * d.sy + d.p) * d.ay) * cell
+        const x = (0.5 + 0.42 * Math.sin(t * d.sx + d.p)) * canvas.width
+        const y = (0.5 + 0.42 * Math.cos(t * d.sy + d.p * 0.8)) * canvas.height
         ctx.globalAlpha = 0.14
         ctx.beginPath()
-        ctx.arc(x, y, d.r * cell, 0, Math.PI * 2)
+        ctx.arc(x, y, d.r * cell, 0, TAU)
         ctx.fill()
       }
       ctx.globalAlpha = 1

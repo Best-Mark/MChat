@@ -898,11 +898,11 @@ export default function App() {
                 <View style={styles.card}>
                   <View style={styles.rowBetween}>
                     <Text style={styles.title}>等待旧设备识别…</Text>
-                    <Text style={styles.link}>沙粒实时动态</Text>
+                    <Text style={styles.link}>动态曲线 · 实时</Text>
                   </View>
                   <Text style={styles.muted}>在旧设备上打开「聊天记录迁移 → 这是旧设备」，识别下面的码。</Text>
                   <View style={{ alignItems: 'center', marginVertical: 10 }}>
-                    <QrView dynamic value={pairPayload} size={196} />
+                    <QrView dynamic value={pairPayload} size={240} />
                   </View>
                   <View style={styles.rowBetween}>
                     <Text style={styles.tiny}>码面持续变化 · 仅本次运行有效 · 不含密钥</Text>

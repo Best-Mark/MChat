@@ -925,11 +925,11 @@ export default function App() {
             <div className="card">
               <div className="row between">
                 <div className="title-line">等待旧设备扫描…</div>
-                <span className="chip">沙粒实时动态</span>
+                <span className="chip">动态曲线 · 实时</span>
               </div>
               <p className="muted small" style={{ lineHeight: 1.7 }}>在旧设备上打开「聊天记录迁移 → 这是旧设备」，扫描下面的码。</p>
               <div className="qr-wrap" style={{ margin: '12px auto 10px', display: 'table' }}>
-                <ParticleQr value={pairPayload} size={196} />
+                <ParticleQr value={pairPayload} size={240} />
               </div>
               <div className="row between">
                 <span className="small muted ellipsis">码面持续变化 · 仅本次运行有效 · 不含密钥</span>
