@@ -1,14 +1,19 @@
 import { useRef, useState } from 'react'
 import { createIdentity, identityFromMnemonic, type IdentityMaterial } from '@nexuschat/core/identity'
 
-type Step = 'welcome' | 'create' | 'import'
+type Step = 'welcome' | 'create' | 'import' | 'lock'
 
-export function Onboarding({ onReady, onBack }: { onReady: (identity: IdentityMaterial) => void; onBack?: () => void }) {
+export function Onboarding({ onReady, onBack }: {
+  onReady: (identity: IdentityMaterial, lock?: { password: string }) => void
+  onBack?: () => void
+}) {
   const [step, setStep] = useState<Step>('welcome')
   const [mnemonic, setMnemonic] = useState('')
   const [importText, setImportText] = useState('')
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
+  const [lockPw1, setLockPw1] = useState('')
+  const [lockPw2, setLockPw2] = useState('')
   const pending = useRef<IdentityMaterial | null>(null)
 
   const generate = () => {
@@ -22,10 +27,23 @@ export function Onboarding({ onReady, onBack }: { onReady: (identity: IdentityMa
 
   const restore = () => {
     try {
-      onReady(identityFromMnemonic(importText))
+      pending.current = identityFromMnemonic(importText)
+      setError('')
+      setStep('lock')
     } catch (e) {
       setError((e as Error).message)
     }
+  }
+
+  const enterWith = (withLock: boolean) => {
+    const identity = pending.current
+    if (!identity) return
+    if (withLock) {
+      if (lockPw1.length < 6) { setError('本地密码至少 6 位'); return }
+      if (lockPw1 !== lockPw2) { setError('两次输入的密码不一致'); return }
+    }
+    setError('')
+    onReady(identity, withLock ? { password: lockPw1 } : undefined)
   }
 
   if (step === 'welcome') {
@@ -83,10 +101,35 @@ export function Onboarding({ onReady, onBack }: { onReady: (identity: IdentityMa
         <button
           className="btn primary"
           disabled={!saved || !pending.current}
-          onClick={() => pending.current && onReady(pending.current)}
-        >进入 NexusChat</button>
+          onClick={() => setStep('lock')}
+        >下一步 · 设置本地密码</button>
         <div style={{ height: 10 }} />
         <button className="btn" onClick={() => setStep('welcome')}>返回</button>
+      </div>
+    )
+  }
+
+  if (step === 'lock') {
+    return (
+      <div className="content">
+        <div className="hero">
+          <span className="chip">可跳过 · 只存本机</span>
+          <h1 style={{ fontSize: 24 }}>设置本地密码</h1>
+          <p>用于打开 App 时快速解锁，只保存在这台设备上，不能替代助记词身份，换设备后需重新设置。</p>
+        </div>
+        <div className="card">
+          <label>本地密码（至少 6 位）</label>
+          <input className="field" type="password" value={lockPw1} onChange={(e) => setLockPw1(e.target.value)} placeholder="至少 6 位" autoComplete="new-password" />
+          <label>确认密码</label>
+          <input className="field" type="password" value={lockPw2} onChange={(e) => setLockPw2(e.target.value)} placeholder="再输入一次" autoComplete="new-password" />
+          {error && <p className="small" style={{ color: 'var(--danger)', marginTop: 10 }}>{error}</p>}
+        </div>
+        <button className="btn primary" onClick={() => enterWith(true)}>设置并进入 NexusChat</button>
+        <div style={{ height: 10 }} />
+        <button className="btn" onClick={() => enterWith(false)}>暂不设置，直接进入</button>
+        <p className="muted small" style={{ lineHeight: 1.7, marginTop: 16 }}>
+          暂不设置也可以，稍后在「我的 → 本地密码锁」随时开启。忘记本地密码时可用助记词重新导入身份。
+        </p>
       </div>
     )
   }
@@ -103,7 +146,7 @@ export function Onboarding({ onReady, onBack }: { onReady: (identity: IdentityMa
         <textarea className="field mono" value={importText} onChange={(e) => setImportText(e.target.value)} placeholder="例如：orbit witness cobalt …" />
         {error && <p className="small" style={{ color: 'var(--danger)' }}>{error}</p>}
       </div>
-      <button className="btn primary" onClick={restore}>恢复身份并进入</button>
+      <button className="btn primary" onClick={restore}>下一步 · 设置本地密码</button>
       <div style={{ height: 10 }} />
       <button className="btn" onClick={() => setStep('welcome')}>返回</button>
     </div>

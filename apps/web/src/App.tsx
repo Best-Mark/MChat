@@ -621,7 +621,17 @@ export default function App() {
     if (!entered) return <Landing onEnter={() => setEntered(true)} />
     return (
       <div className="app-shell">
-        <Onboarding onBack={() => setEntered(false)} onReady={(id) => { void (async () => { await persistIdentity(id); await bootstrap(id) })() }} />
+        <Onboarding
+          onBack={() => setEntered(false)}
+          onReady={(id, lock) => {
+            void (async () => {
+              await persistIdentity(id)
+              // 建号即锁：封装种子后 SEED_KEY 移除，下次启动必须解锁
+              if (lock) await setLocalLock(lock.password, false)
+              await bootstrap(id)
+            })()
+          }}
+        />
       </div>
     )
   }

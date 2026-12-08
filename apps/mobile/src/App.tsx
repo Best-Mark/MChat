@@ -19,7 +19,7 @@ import { RELAY_URLS } from './config'
 import { initPlatform, supportsBiometric } from './platform'
 
 type Screen = 'chats' | 'contacts' | 'me' | 'backup' | 'transfer'
-type OnboardStep = 'welcome' | 'create' | 'import'
+type OnboardStep = 'welcome' | 'create' | 'import' | 'lock'
 
 const timeOf = (ts: number) => new Date(ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 
@@ -69,6 +69,8 @@ export default function App() {
   const seenIds = useRef<Set<string>>(new Set())
   /** 新消息自动滚到底部 */
   const chatScrollRef = useRef<ScrollView | null>(null)
+  /** 引导流程中待进入的身份（建号后先设本地密码再进入） */
+  const pendingIdentity = useRef<IdentityMaterial | null>(null)
 
   const notify = useCallback((title: string, message?: string) => Alert.alert(title, message), [])
 
@@ -303,8 +305,10 @@ export default function App() {
     }
   }
 
-  async function enterWith(id: IdentityMaterial) {
+  async function enterWith(id: IdentityMaterial, lock?: { password: string; biometric: boolean }) {
     await persistIdentity(id)
+    // 建号即锁：封装种子后 SEED_KEY 移除，下次启动必须解锁
+    if (lock) await setLocalLock(lock.password, lock.biometric)
     await bootstrap(id)
   }
 
@@ -315,11 +319,41 @@ export default function App() {
     setOnboardStep('create')
   }
 
-  async function restoreIdentity() {
+  function restoreIdentity() {
     try {
-      await enterWith(identityFromMnemonic(importText))
+      pendingIdentity.current = identityFromMnemonic(importText)
+      setPw1('')
+      setPw2('')
+      setBioOn(false)
+      setOnboardStep('lock')
     } catch (e) {
       notify('助记词无效', (e as Error).message)
+    }
+  }
+
+  /** 创建/导入完成后进入本地密码设置步（可跳过） */
+  function startLockStep(id: IdentityMaterial) {
+    pendingIdentity.current = id
+    setPw1('')
+    setPw2('')
+    setBioOn(false)
+    setOnboardStep('lock')
+  }
+
+  async function enterAfterOnboard(withLock: boolean) {
+    const id = pendingIdentity.current
+    if (!id || lockBusy) return
+    if (withLock) {
+      if (pw1.length < 6) { notify('本地密码至少 6 位'); return }
+      if (pw1 !== pw2) { notify('两次输入的密码不一致'); return }
+    }
+    setLockBusy(true)
+    try {
+      await enterWith(id, withLock ? { password: pw1, biometric: bioSupported && bioOn } : undefined)
+    } catch (e) {
+      notify('设置失败', (e as Error).message)
+    } finally {
+      setLockBusy(false)
     }
   }
 
@@ -497,8 +531,8 @@ export default function App() {
               <TouchableOpacity style={styles.btn} onPress={() => setConfirmed(!confirmed)}>
                 <Text style={styles.btnText}>{confirmed ? '✓ 我已安全保存助记词' : '○ 我已安全保存助记词'}</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.primary} disabled={!confirmed} onPress={() => void enterWith(identityFromMnemonic(mnemonic))}>
-                <Text style={styles.primaryText}>进入 NexusChat</Text>
+              <TouchableOpacity style={styles.primary} disabled={!confirmed} onPress={() => startLockStep(identityFromMnemonic(mnemonic))}>
+                <Text style={styles.primaryText}>下一步 · 设置本地密码</Text>
               </TouchableOpacity>
             </>
           )}
@@ -507,7 +541,27 @@ export default function App() {
               <Text style={styles.h2}>导入助记词</Text>
               <Text style={styles.lead}>恢复身份不会恢复任何聊天记录。</Text>
               <TextInput style={styles.input} multiline value={importText} onChangeText={setImportText} placeholder="输入 12 或 24 个单词" placeholderTextColor="#8b97b5" />
-              <TouchableOpacity style={styles.primary} onPress={() => void restoreIdentity()}><Text style={styles.primaryText}>恢复身份并进入</Text></TouchableOpacity>
+              <TouchableOpacity style={styles.primary} onPress={() => restoreIdentity()}><Text style={styles.primaryText}>下一步 · 设置本地密码</Text></TouchableOpacity>
+            </>
+          )}
+          {onboardStep === 'lock' && (
+            <>
+              <Text style={styles.h2}>设置本地密码</Text>
+              <Text style={styles.lead}>用于打开 App 时快速解锁，只保存在这台设备上，不能替代助记词身份，换设备后需重新设置。可以跳过。</Text>
+              <TextInput style={styles.input} value={pw1} onChangeText={setPw1} placeholder="本地密码（至少 6 位）" placeholderTextColor="#8b97b5" secureTextEntry />
+              <TextInput style={styles.input} value={pw2} onChangeText={setPw2} placeholder="确认密码" placeholderTextColor="#8b97b5" secureTextEntry />
+              {bioSupported && (
+                <TouchableOpacity style={styles.btn} onPress={() => setBioOn(!bioOn)}>
+                  <Text style={styles.btnText}>{bioOn ? '✓' : '○'} 同时启用面容 / 指纹解锁</Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity style={styles.primary} disabled={lockBusy} onPress={() => void enterAfterOnboard(true)}>
+                <Text style={styles.primaryText}>{lockBusy ? '处理中…' : '设置并进入 NexusChat'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.btn} disabled={lockBusy} onPress={() => void enterAfterOnboard(false)}>
+                <Text style={styles.btnText}>暂不设置，直接进入</Text>
+              </TouchableOpacity>
+              <Text style={styles.muted}>稍后可在「我的 → 本地密码锁」随时开启。忘记本地密码时可用助记词重新导入。</Text>
             </>
           )}
         </ScrollView>
