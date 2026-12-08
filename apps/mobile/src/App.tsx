@@ -13,12 +13,12 @@ import {
   persistIdentity, putContact, putMessage, recordToStored, RelayTransport, removeLocalLock, sealMessage,
   setBiometricEnabled, setLocalLock, toB64, toStored, unlockWithBiometric, unlockWithPassword,
   type Contact, type IdentityMaterial, type LockStatus, type Peer, type PlainMessage,
-  type StoredMessage, type Transport,
+  type StoredMessage, type Transport, type TransferMode,
 } from '@nexuschat/core'
 import { RELAY_URLS } from './config'
 import { initPlatform, supportsBiometric } from './platform'
 
-type Screen = 'chats' | 'contacts' | 'me'
+type Screen = 'chats' | 'contacts' | 'me' | 'backup' | 'transfer'
 type OnboardStep = 'welcome' | 'create' | 'import'
 
 const timeOf = (ts: number) => new Date(ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
@@ -58,6 +58,9 @@ export default function App() {
   const [bioOn, setBioOn] = useState(false)
   const [lockBusy, setLockBusy] = useState(false)
   const [showMnemonic, setShowMnemonic] = useState(false)
+  /** 设备传输分步向导：1 通道 → 2 设备 → 3 发送 */
+  const [transferStep, setTransferStep] = useState(1)
+  const [mode, setMode] = useState<TransferMode>('lan')
 
   const transport = useRef<Transport | null>(null)
   const identityRef = useRef<IdentityMaterial | null>(null)
@@ -394,7 +397,7 @@ export default function App() {
     addLog('开始传输加密备份')
     try {
       const { bytes } = await createBackup(messages, identity)
-      await transport.current?.sendFile(target, bytes, 'nexuschat-backup.json.enc', 'lan', (r) => setProgress(r), id)
+      await transport.current?.sendFile(target, bytes, 'nexuschat-backup.json.enc', mode, (r) => setProgress(r), id)
       addLog('传输完成，接收端已自动校验')
       notify('发送完成', '接收端正在执行导入校验')
     } catch (e) {
@@ -631,7 +634,35 @@ export default function App() {
                 </>
               )}
 
-              <Text style={styles.section}>数据备份</Text>
+              <Text style={styles.section}>数据与传输</Text>
+              <TouchableOpacity style={styles.card} onPress={() => setScreen('backup')}>
+                <View style={styles.rowBetween}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.title}>聊天记录导入导出</Text>
+                    <Text style={styles.muted}>备份文件不含任何密钥 · 可跨设备迁移</Text>
+                  </View>
+                  <Text style={styles.link}>›</Text>
+                </View>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.card} onPress={() => { setTransferStep(1); setScreen('transfer') }}>
+                <View style={styles.rowBetween}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.title}>设备传输</Text>
+                    <Text style={styles.muted}>局域网 / 蓝牙 直传加密备份 · 分步完成</Text>
+                  </View>
+                  <Text style={styles.link}>›</Text>
+                </View>
+              </TouchableOpacity>
+
+              <Text style={styles.section}>账号</Text>
+              <TouchableOpacity style={styles.danger} onPress={logout}><Text style={styles.primaryText}>退出登录 · 销毁本机聊天记录</Text></TouchableOpacity>
+            </>
+          )}
+          {screen === 'backup' && (
+            <>
+              <TouchableOpacity onPress={() => setScreen('me')}><Text style={styles.link}>‹ 我的</Text></TouchableOpacity>
+              <Text style={styles.h2}>聊天记录导入导出</Text>
+              <Text style={styles.section}>本机数据</Text>
               <View style={styles.card}>
                 <Text style={styles.title}>{messages.length} 条密文消息 · {contacts.length} 位联系人</Text>
                 <Text style={styles.muted}>指纹 {identityFingerprint(identity).slice(0, 12)}</Text>
@@ -639,22 +670,59 @@ export default function App() {
               <Text style={styles.muted}>备份仅含密文消息，使用你的备份密钥加密并签名；其他身份导入会被拒绝。</Text>
               <TouchableOpacity style={styles.primary} onPress={() => void exportBackup()}><Text style={styles.primaryText}>导出备份文件</Text></TouchableOpacity>
               <TouchableOpacity style={styles.btn} onPress={() => void importBackupFile()}><Text style={styles.btnText}>从文件导入备份</Text></TouchableOpacity>
-
-              <Text style={styles.section}>设备传输</Text>
-              <Text style={styles.muted}>选择接收设备</Text>
-              {peers.map((p) => (
-                <TouchableOpacity key={p.did} style={[styles.card, target === p.did && styles.cardSelected]} onPress={() => setTarget(p.did)}>
-                  <Text style={styles.title}>{p.name} {target === p.did ? '✓' : ''}</Text>
-                  <Text style={styles.muted}>{p.did.slice(0, 26)}…</Text>
-                </TouchableOpacity>
-              ))}
-              <TouchableOpacity style={styles.primary} disabled={!target || busy} onPress={() => void sendBackup()}><Text style={styles.primaryText}>发送加密备份</Text></TouchableOpacity>
-              <Text style={styles.muted}>传输进度 {Math.round(progress * 100)}%</Text>
-              <View style={styles.progress}><View style={[styles.progressFill, { width: `${progress * 100}%` }]} /></View>
-              {log.map((line, i) => <Text key={i} style={styles.tiny}>{line}</Text>)}
-
-              <Text style={styles.section}>账号</Text>
-              <TouchableOpacity style={styles.danger} onPress={logout}><Text style={styles.primaryText}>退出登录 · 销毁本机聊天记录</Text></TouchableOpacity>
+            </>
+          )}
+          {screen === 'transfer' && (
+            <>
+              <TouchableOpacity onPress={() => setScreen('me')}><Text style={styles.link}>‹ 我的</Text></TouchableOpacity>
+              <Text style={styles.h2}>设备传输</Text>
+              <View style={styles.stepsRow}>
+                {(['通道', '设备', '发送'] as const).map((label, i) => (
+                  <Text key={label} style={[styles.stepPill, transferStep === i + 1 && styles.stepPillActive]}>{i + 1} {label}</Text>
+                ))}
+              </View>
+              {transferStep === 1 && (
+                <>
+                  <Text style={styles.section}>第 1 步 · 选择传输方式</Text>
+                  <TouchableOpacity style={[styles.card, mode === 'lan' && styles.cardSelected]} onPress={() => setMode('lan')}>
+                    <Text style={styles.title}>局域网 · mDNS/TLS {mode === 'lan' ? '✓' : ''}</Text>
+                    <Text style={styles.muted}>同一 Wi-Fi 下的设备直传，速度快，不经过任何服务器。</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={[styles.card, mode === 'bt' && styles.cardSelected]} onPress={() => setMode('bt')}>
+                    <Text style={styles.title}>蓝牙 · SPP/OBEX {mode === 'bt' ? '✓' : ''}</Text>
+                    <Text style={styles.muted}>近距离蓝牙传输，无需同一网络，速度较慢但更灵活。</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.primary} onPress={() => setTransferStep(2)}><Text style={styles.primaryText}>下一步 · 选择设备</Text></TouchableOpacity>
+                </>
+              )}
+              {transferStep === 2 && (
+                <>
+                  <Text style={styles.section}>第 2 步 · 选择接收设备</Text>
+                  {peers.map((p) => (
+                    <TouchableOpacity key={p.did} style={[styles.card, target === p.did && styles.cardSelected]} onPress={() => setTarget(p.did)}>
+                      <Text style={styles.title}>{p.name} {target === p.did ? '✓' : ''}</Text>
+                      <Text style={styles.muted}>{p.did.slice(0, 26)}…</Text>
+                    </TouchableOpacity>
+                  ))}
+                  {peers.length === 0 && <Text style={styles.muted}>未发现设备。请让对方打开 NexusChat，并保持在同一网络 / 附近。</Text>}
+                  <TouchableOpacity style={styles.primary} disabled={!target} onPress={() => setTransferStep(3)}><Text style={styles.primaryText}>下一步 · 确认发送</Text></TouchableOpacity>
+                  <TouchableOpacity style={styles.btn} onPress={() => setTransferStep(1)}><Text style={styles.btnText}>上一步</Text></TouchableOpacity>
+                </>
+              )}
+              {transferStep === 3 && (
+                <>
+                  <Text style={styles.section}>第 3 步 · 发送</Text>
+                  <View style={styles.card}>
+                    <Text style={styles.title}>传输方式：{mode === 'lan' ? '局域网' : '蓝牙'}</Text>
+                    <Text style={styles.muted}>接收设备：{peers.find((p) => p.did === target)?.name ?? '—'}</Text>
+                  </View>
+                  <TouchableOpacity style={styles.primary} disabled={!target || busy} onPress={() => void sendBackup()}><Text style={styles.primaryText}>发送加密备份</Text></TouchableOpacity>
+                  <Text style={styles.muted}>传输进度 {Math.round(progress * 100)}%</Text>
+                  <View style={styles.progress}><View style={[styles.progressFill, { width: `${progress * 100}%` }]} /></View>
+                  {log.map((line, i) => <Text key={i} style={styles.tiny}>{line}</Text>)}
+                  <TouchableOpacity style={styles.btn} onPress={() => setTransferStep(2)}><Text style={styles.btnText}>上一步</Text></TouchableOpacity>
+                </>
+              )}
             </>
           )}
         </ScrollView>
@@ -663,7 +731,7 @@ export default function App() {
       <View style={styles.tabs}>
         {([['chats', '会话'], ['contacts', '联系人'], ['me', '我的']] as [Screen, string][]).map(([id, label]) => (
           <TouchableOpacity key={id} style={styles.tab} onPress={() => { setActiveChat(null); setScreen(id) }}>
-            <Text style={[styles.tabText, screen === id && !activeChat ? styles.tabActive : null]}>{label}</Text>
+            <Text style={[styles.tabText, (screen === id || (id === 'me' && (screen === 'backup' || screen === 'transfer'))) && !activeChat ? styles.tabActive : null]}>{label}</Text>
           </TouchableOpacity>
         ))}
       </View>
@@ -745,6 +813,9 @@ const styles = StyleSheet.create({
   mono: { color: '#8b97b5', fontFamily: 'monospace', fontSize: 11, lineHeight: 18, marginVertical: 8 },
   card: { backgroundColor: 'rgba(255,255,255,0.05)', borderColor: 'rgba(255,255,255,0.09)', borderWidth: 1, borderRadius: 16, padding: 14, marginBottom: 10 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
+  stepsRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
+  stepPill: { color: '#8b97b5', fontSize: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
+  stepPillActive: { color: '#5eead4', borderColor: '#5eead4', backgroundColor: 'rgba(94,234,212,0.12)' },
   cardSelected: { borderColor: '#5eead4' },
   word: { color: '#e9eefc', backgroundColor: 'rgba(0,0,0,0.3)', padding: 8, marginBottom: 4, borderRadius: 8, overflow: 'hidden' },
   input: { borderColor: 'rgba(255,255,255,0.12)', borderWidth: 1, backgroundColor: 'rgba(0,0,0,0.3)', borderRadius: 12, padding: 12, color: '#e9eefc', minHeight: 44, marginBottom: 12 },

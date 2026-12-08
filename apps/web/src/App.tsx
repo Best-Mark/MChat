@@ -100,6 +100,9 @@ export default function App() {
   const [lockBusy, setLockBusy] = useState(false)
   const [showMnemonic, setShowMnemonic] = useState(false)
   const [entered, setEntered] = useState(false)
+  /** 「我的」二级页：菜单层级，点进去再操作 */
+  const [subView, setSubView] = useState<'backup' | 'transfer' | null>(null)
+  const [transferStep, setTransferStep] = useState(1)
   const [inputMode, setInputMode] = useState<'text' | 'voice'>('text')
   const [emojiOpen, setEmojiOpen] = useState(false)
   const [recording, setRecording] = useState(false)
@@ -723,6 +726,117 @@ export default function App() {
             )}
           </div>
         </div>
+      ) : subView === 'backup' ? (
+        <div className="content">
+          <div className="chat-head">
+            <button className="icon-btn" onClick={() => setSubView(null)}>‹</button>
+            <div className="grow">
+              <div className="title-line">聊天记录导入导出</div>
+              <div className="sub-line">我的 · 数据备份</div>
+            </div>
+          </div>
+          <div className="card">
+            <div className="stat-grid">
+              <div className="stat"><b>{messages.length}</b><span>条密文消息</span></div>
+              <div className="stat"><b>{contacts.length}</b><span>位联系人</span></div>
+              <div className="stat"><b>{identityFingerprint(identity).slice(0, 6)}</b><span>身份指纹</span></div>
+            </div>
+          </div>
+          <div className="card accent">
+            <div className="title-line">身份封印 · 导出纯净度</div>
+            <p className="muted small" style={{ lineHeight: 1.7 }}>
+              备份仅包含密文消息、时间戳、发送方公钥与媒体 CID；使用你的备份密钥加密，并用 Ed25519 对文件头签名。
+              助记词、私钥与会话密钥不会进入文件。其他身份导入会被直接拒绝。
+            </p>
+          </div>
+          <button className="btn primary" onClick={downloadBackup}>导出为 .json.enc 文件</button>
+          <div style={{ height: 12 }} />
+          <button className="btn" onClick={() => fileInput.current?.click()}>从文件导入备份</button>
+          <input ref={fileInput} type="file" accept=".enc,.json" hidden onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = '' }} />
+        </div>
+      ) : subView === 'transfer' ? (
+        <div className="content">
+          <div className="chat-head">
+            <button className="icon-btn" onClick={() => setSubView(null)}>‹</button>
+            <div className="grow">
+              <div className="title-line">设备传输</div>
+              <div className="sub-line">我的 · 按步骤完成</div>
+            </div>
+          </div>
+          <div className="wizard-steps">
+            <div className={`wizard-step ${transferStep === 1 ? 'active' : transferStep > 1 ? 'done' : ''}`}><b>1</b>通道</div>
+            <div className={`wizard-step ${transferStep === 2 ? 'active' : transferStep > 2 ? 'done' : ''}`}><b>2</b>设备</div>
+            <div className={`wizard-step ${transferStep === 3 ? 'active' : ''}`}><b>3</b>发送</div>
+          </div>
+          {transferStep === 1 && (
+            <>
+              <div className="section-title">第 1 步 · 选择传输方式</div>
+              <div className="segmented">
+                <button className={mode === 'lan' ? 'active' : ''} onClick={() => setMode('lan')}>局域网 · mDNS/TLS</button>
+                <button className={mode === 'bt' ? 'active' : ''} onClick={() => setMode('bt')}>蓝牙 · SPP/OBEX</button>
+              </div>
+              <div className="card">
+                <div className="title-line">{mode === 'lan' ? '局域网传输' : '蓝牙传输'}</div>
+                <p className="muted small" style={{ lineHeight: 1.7 }}>
+                  {mode === 'lan'
+                    ? '同一 Wi-Fi 下的设备直传，速度快，不经过任何服务器。'
+                    : '近距离蓝牙传输，无需同一网络，速度较慢但更灵活。'}
+                </p>
+              </div>
+              <button className="btn primary" onClick={() => setTransferStep(2)}>下一步 · 选择设备</button>
+            </>
+          )}
+          {transferStep === 2 && (
+            <>
+              <div className="section-title">第 2 步 · 选择接收设备</div>
+              <div className="card">
+                {peers.map((p) => (
+                  <button className="list-item" style={{ marginTop: 10, marginBottom: 0, borderColor: target === p.did ? 'var(--accent)' : undefined }} key={p.did} onClick={() => setTarget(p.did)}>
+                    <div className="grow"><div className="title-line">{p.name}</div><div className="sub-line mono ellipsis">{p.did.slice(0, 26)}…</div></div>
+                    {target === p.did && <span className="chip">✓ 已选择</span>}
+                  </button>
+                ))}
+                {peers.length === 0 && <p className="muted small">未发现设备。请让对方打开 NexusChat，并保持在同一网络 / 附近。</p>}
+              </div>
+              <button className="btn primary" disabled={!target} onClick={() => setTransferStep(3)}>下一步 · 确认发送</button>
+              <div style={{ height: 12 }} />
+              <button className="btn" onClick={() => setTransferStep(1)}>上一步</button>
+            </>
+          )}
+          {transferStep === 3 && (
+            <>
+              <div className="section-title">第 3 步 · 发送</div>
+              <div className="card">
+                <div className="row between"><span className="small muted">传输方式</span><span className="chip">{mode === 'lan' ? '局域网' : '蓝牙'}</span></div>
+                <div className="row between" style={{ marginTop: 10 }}>
+                  <span className="small muted">接收设备</span>
+                  <span className="small">{peers.find((p) => p.did === target)?.name ?? '—'}</span>
+                </div>
+              </div>
+              <button className="btn violet" disabled={!target || busy} onClick={() => void startTransfer()}>发送加密备份</button>
+              {transferId && (
+                <div className="card">
+                  <div className="row between small"><span>传输进度 {Math.round(progress * 100)}%</span><span className="muted">{mode === 'lan' ? 'LAN' : 'BT'}</span></div>
+                  <div className="progress"><i style={{ width: `${progress * 100}%` }} /></div>
+                  <div className="row">
+                    <button className="btn slim" onClick={() => transport.current?.pause(transferId)}>模拟断连</button>
+                    <button className="btn slim primary" onClick={() => transport.current?.resume(transferId)}>重新连接</button>
+                    <button className="btn slim danger" onClick={() => { transport.current?.cancel(transferId, target); setTransferId(null); setBusy(false) }}>取消</button>
+                  </div>
+                </div>
+              )}
+              <div className="card">
+                <div className="title-line">传输日志</div>
+                {log.length ? log.map((l, i) => <div className="small muted" key={i}>{l}</div>) : <span className="small muted">暂无记录</span>}
+              </div>
+              <p className="muted small" style={{ lineHeight: 1.7 }}>
+                发送的始终是经身份封印与签名的 .json.enc 文件；接收端收到后自动进入导入校验，身份不匹配会被拒绝。
+              </p>
+              <div style={{ height: 12 }} />
+              <button className="btn" onClick={() => setTransferStep(2)}>上一步</button>
+            </>
+          )}
+        </div>
       ) : (
         <div className="content">
           {tab === 'chats' && (
@@ -829,60 +943,21 @@ export default function App() {
                 </p>
               </div>
 
-              <div className="section-title">数据备份</div>
-              <div className="card">
-                <div className="stat-grid">
-                  <div className="stat"><b>{messages.length}</b><span>条密文消息</span></div>
-                  <div className="stat"><b>{contacts.length}</b><span>位联系人</span></div>
-                  <div className="stat"><b>{identityFingerprint(identity).slice(0, 6)}</b><span>身份指纹</span></div>
+              <div className="section-title">数据与传输</div>
+              <button className="list-item" onClick={() => setSubView('backup')}>
+                <div className="grow">
+                  <div className="title-line">聊天记录导入导出</div>
+                  <div className="sub-line">备份文件不含任何密钥 · 可跨设备迁移</div>
                 </div>
-              </div>
-              <div className="card accent">
-                <div className="title-line">身份封印 · 导出纯净度</div>
-                <p className="muted small" style={{ lineHeight: 1.7 }}>
-                  备份仅包含密文消息、时间戳、发送方公钥与媒体 CID；使用你的备份密钥加密，并用 Ed25519 对文件头签名。
-                  助记词、私钥与会话密钥不会进入文件。其他身份导入会被直接拒绝。
-                </p>
-              </div>
-              <button className="btn primary" onClick={downloadBackup}>导出为 .json.enc 文件</button>
-              <div style={{ height: 12 }} />
-              <button className="btn" onClick={() => fileInput.current?.click()}>从文件导入备份</button>
-              <input ref={fileInput} type="file" accept=".enc,.json" hidden onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = '' }} />
-
-              <div className="section-title">设备传输</div>
-              <div className="segmented">
-                <button className={mode === 'lan' ? 'active' : ''} onClick={() => setMode('lan')}>局域网 · mDNS/TLS</button>
-                <button className={mode === 'bt' ? 'active' : ''} onClick={() => setMode('bt')}>蓝牙 · SPP/OBEX</button>
-              </div>
-              <div className="card">
-                <div className="title-line">选择接收设备</div>
-                {peers.map((p) => (
-                  <button className="list-item" style={{ marginTop: 10, marginBottom: 0, borderColor: target === p.did ? 'var(--accent)' : undefined }} key={p.did} onClick={() => setTarget(p.did)}>
-                    <div className="grow"><div className="title-line">{p.name}</div><div className="sub-line mono ellipsis">{p.did.slice(0, 26)}…</div></div>
-                    {target === p.did && <span className="chip">✓ 已选择</span>}
-                  </button>
-                ))}
-                {peers.length === 0 && <p className="muted small">未发现设备。请打开另一标签页。</p>}
-              </div>
-              <button className="btn violet" disabled={!target || busy} onClick={() => void startTransfer()}>发送加密备份</button>
-              {transferId && (
-                <div className="card">
-                  <div className="row between small"><span>传输进度 {Math.round(progress * 100)}%</span><span className="muted">{mode === 'lan' ? 'LAN' : 'BT'}</span></div>
-                  <div className="progress"><i style={{ width: `${progress * 100}%` }} /></div>
-                  <div className="row">
-                    <button className="btn slim" onClick={() => transport.current?.pause(transferId)}>模拟断连</button>
-                    <button className="btn slim primary" onClick={() => transport.current?.resume(transferId)}>重新连接</button>
-                    <button className="btn slim danger" onClick={() => { transport.current?.cancel(transferId, target); setTransferId(null); setBusy(false) }}>取消</button>
-                  </div>
+                <span className="muted">›</span>
+              </button>
+              <button className="list-item" onClick={() => { setSubView('transfer'); setTransferStep(1) }}>
+                <div className="grow">
+                  <div className="title-line">设备传输</div>
+                  <div className="sub-line">局域网 / 蓝牙 直传加密备份 · 分步完成</div>
                 </div>
-              )}
-              <div className="card">
-                <div className="title-line">传输日志</div>
-                {log.length ? log.map((l, i) => <div className="small muted" key={i}>{l}</div>) : <span className="small muted">暂无记录</span>}
-              </div>
-              <p className="muted small" style={{ lineHeight: 1.7 }}>
-                无论选择哪种通道，发送的始终是经身份封印与签名的 .json.enc 文件；接收端收到后自动进入导入校验，身份不匹配会被拒绝。
-              </p>
+                <span className="muted">›</span>
+              </button>
 
               <div className="section-title">账号</div>
               <button className="btn danger" onClick={() => setSheet('logout')}>退出登录 · 销毁本机聊天记录</button>
@@ -896,7 +971,7 @@ export default function App() {
 
       <nav className="tabbar">
         {TABS.map((t) => (
-          <button key={t.id} className={`tab ${tab === t.id && !activeChat ? 'active' : ''}`} onClick={() => { setActiveChat(null); setTab(t.id) }}>
+          <button key={t.id} className={`tab ${tab === t.id && !activeChat && !subView ? 'active' : ''}`} onClick={() => { setActiveChat(null); setSubView(null); setTab(t.id) }}>
             <span className="ic">{t.icon}</span><span>{t.label}</span>
           </button>
         ))}
