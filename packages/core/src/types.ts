@@ -9,6 +9,8 @@ export type PlainMessage = {
 
 export type Envelope = {
   v: 1
+  /** 信封唯一 id：ACK 确认与重复投递去重的依据（旧信封可无） */
+  id?: string
   to: string
   from: string
   fromX: string

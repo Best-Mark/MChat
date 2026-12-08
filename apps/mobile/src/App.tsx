@@ -7,8 +7,8 @@ import DocumentPicker from 'react-native-document-picker'
 import RNFS from 'react-native-fs'
 import { QrView } from './QrView'
 import {
-  burnMessages, changeLockPassword, clearPersistedIdentity, contactFromDid, contactFromQr, createBackup,
-  createIdentity, fromB64, getLockStatus, identityFingerprint, identityFromMnemonic, identityQrPayload,
+  bindOutbox, burnMessages, changeLockPassword, clearPersistedIdentity, contactFromDid, contactFromQr, createBackup,
+  createIdentity, enqueueOutbox, fromB64, getLockStatus, identityFingerprint, identityFromMnemonic, identityQrPayload,
   importBackup, listContacts, listMessages, loadPersistedIdentity, makeId, openMessage,
   persistIdentity, putContact, putMessage, recordToStored, RelayTransport, removeLocalLock, sealMessage,
   setBiometricEnabled, setLocalLock, toB64, toStored, unlockWithBiometric, unlockWithPassword,
@@ -61,6 +61,8 @@ export default function App() {
   const transport = useRef<Transport | null>(null)
   const identityRef = useRef<IdentityMaterial | null>(null)
   const contactsRef = useRef<Contact[]>([])
+  /** 已处理过的信封 id：补发/重复投递幂等，不重复入库与提示 */
+  const seenIds = useRef<Set<string>>(new Set())
 
   const notify = useCallback((title: string, message?: string) => Alert.alert(title, message), [])
 
@@ -91,6 +93,7 @@ export default function App() {
       ms = []
     }
     contactsRef.current = cs
+    seenIds.current = new Set(ms.map((m) => m.id))
     setContacts(cs)
     setMessages(ms)
     await refreshPlain(ms, me, cs)
@@ -105,10 +108,15 @@ export default function App() {
     if (!transport.current) {
       const t = new RelayTransport(me.did, `NexusChat-${me.shortDid.slice(-6)}`, RELAY_URLS)
       transport.current = t
+      bindOutbox(t, me.vaultKey) // ACK 出队 + 对端上线自动补发未确认信封
       t.onPeers((list) => setPeers(list))
       t.onEnvelope(async (env) => {
         const self = identityRef.current
         if (!self || env.to !== self.did) return
+        if (env.id) {
+          if (seenIds.current.has(env.id)) return // 补发/重复投递幂等
+          seenIds.current.add(env.id)
+        }
         const from = contactsRef.current.find((c) => c.did === env.from)
         if (!from) return
         try {
@@ -310,6 +318,7 @@ export default function App() {
       const env = await sealMessage(body, identity, activeChat.xPub)
       const stored = toStored(env, 'out')
       await putMessage(stored, identity.vaultKey)
+      await enqueueOutbox(env, identity.vaultKey) // 先入队再发：对端不在线排队，ACK 后出队
       transport.current?.sendEnvelope(env)
       setMessages((prev) => [...prev, stored])
       setPlain((prev) => ({ ...prev, [stored.id]: body.text! }))

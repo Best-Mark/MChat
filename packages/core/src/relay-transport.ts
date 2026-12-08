@@ -17,6 +17,7 @@ export type RelaySocketFactory = (url: string) => RelaySocket
 
 type Wire =
   | { t: 'msg'; env: Envelope }
+  | { t: 'msgack'; id: string; from: string; to: string }
   | { t: 'hello'; did: string; name: string }
   | { t: 'bye'; did: string }
   | { t: 'chunk'; id: string; from: string; to: string; index: number; total: number; data: string; mode: TransferMode; name: string }
@@ -59,6 +60,7 @@ export class RelayTransport implements Transport {
   private outgoing = new Map<string, Outgoing>()
   private incoming = new Map<string, Incoming>()
   private envelopeHandlers: ((env: Envelope) => void)[] = []
+  private ackHandlers: ((id: string, from: string) => void)[] = []
   private peerHandlers: ((peers: Peer[]) => void)[] = []
   private fileHandlers: ((file: ReceivedFile) => void)[] = []
 
@@ -123,6 +125,7 @@ export class RelayTransport implements Transport {
   }
 
   onEnvelope(handler: (env: Envelope) => void) { this.envelopeHandlers.push(handler) }
+  onAck(handler: (id: string, from: string) => void) { this.ackHandlers.push(handler) }
   onPeers(handler: (peers: Peer[]) => void) { this.peerHandlers.push(handler) }
   onFile(handler: (file: ReceivedFile) => void) { this.fileHandlers.push(handler) }
 
@@ -141,6 +144,15 @@ export class RelayTransport implements Transport {
     }
     if (msg.t === 'msg') {
       this.envelopeHandlers.forEach((h) => h(msg.env))
+      // 收到即回 ACK；带 id 的信封补发/重复投递都依赖它出队
+      if (msg.env.id && msg.env.to === this.did) {
+        this.publish(topicOf(msg.env.from), { t: 'msgack', id: msg.env.id, from: this.did, to: msg.env.from })
+      }
+      return
+    }
+    if (msg.t === 'msgack') {
+      if (msg.to !== this.did) return
+      this.ackHandlers.forEach((h) => h(msg.id, msg.from))
       return
     }
     if (msg.t === 'chunk') {

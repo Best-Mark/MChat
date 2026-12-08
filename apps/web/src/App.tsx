@@ -18,6 +18,7 @@ import {
   type IdentityMaterial,
 } from '@nexuschat/core/identity'
 import { makeId, openMessage, sealMessage, toStored } from '@nexuschat/core/messaging'
+import { bindOutbox, enqueueOutbox } from '@nexuschat/core/outbox'
 import { getBiometricStore } from '@nexuschat/core/platform'
 import { RelayTransport } from '@nexuschat/core/relay-transport'
 import { P2PTransport, type ReceivedFile, type Transport } from '@nexuschat/core/transport'
@@ -77,6 +78,8 @@ export default function App() {
   const transport = useRef<Transport | null>(null)
   const identityRef = useRef<IdentityMaterial | null>(null)
   const contactsRef = useRef<Contact[]>([])
+  /** 已处理过的信封 id：补发/重复投递幂等，不重复入库与提示 */
+  const seenIds = useRef<Set<string>>(new Set())
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const fileInput = useRef<HTMLInputElement>(null)
 
@@ -116,6 +119,7 @@ export default function App() {
       ms = []
     }
     contactsRef.current = cs
+    seenIds.current = new Set(ms.map((m) => m.id))
     setContacts(cs)
     setMessages(ms)
     await refreshPlain(ms, me, cs)
@@ -135,10 +139,15 @@ export default function App() {
         ? new RelayTransport(me.did, deviceName, relayUrls)
         : new P2PTransport(me.did, deviceName)
       transport.current = t
+      bindOutbox(t, me.vaultKey) // ACK 出队 + 对端上线自动补发未确认信封
       t.onPeers((list) => setPeers(list))
       t.onEnvelope(async (env) => {
         const self = identityRef.current
         if (!self || env.to !== self.did) return
+        if (env.id) {
+          if (seenIds.current.has(env.id)) return // 补发/重复投递幂等
+          seenIds.current.add(env.id)
+        }
         const from = contactsRef.current.find((c) => c.did === env.from)
         if (!from) return
         try {
@@ -304,6 +313,7 @@ export default function App() {
       const env = await sealMessage(body, identity, activeChat.xPub)
       const stored = toStored(env, 'out', body.media?.cid)
       await putMessage(stored, identity.vaultKey)
+      await enqueueOutbox(env, identity.vaultKey) // 先入队再发：对端不在线排队，ACK 后出队
       transport.current?.sendEnvelope(env)
       setMessages((prev) => [...prev, stored])
       setPlain((prev) => ({ ...prev, [stored.id]: body.kind === 'media' ? `[媒体] ${body.media?.name ?? '附件'}` : (body.text ?? '') }))

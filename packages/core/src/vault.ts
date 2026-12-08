@@ -1,7 +1,8 @@
 import { aesDecrypt, aesEncrypt, fromB64, toB64, utf8, fromUtf8 } from './crypto'
-import type { Contact, StoredMessage } from './types'
+import { makeId } from './messaging'
+import type { Contact, Envelope, StoredMessage } from './types'
 
-type StoreName = 'messages' | 'contacts' | 'meta'
+type StoreName = 'messages' | 'contacts' | 'meta' | 'outbox'
 type Sealed = { iv: string; ct: string }
 
 export interface Driver {
@@ -34,10 +35,11 @@ const memoryDriver: Driver = {
 
 function idbDriver(): Promise<Driver> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open('nexuschat', 1)
+    // v2 新增 outbox 表；onupgradeneeded 幂等建表，旧库自动自愈
+    const req = indexedDB.open('nexuschat', 2)
     req.onupgradeneeded = () => {
       const db = req.result
-      for (const s of ['messages', 'contacts', 'meta'] as StoreName[]) {
+      for (const s of ['messages', 'contacts', 'meta', 'outbox'] as StoreName[]) {
         if (!db.objectStoreNames.contains(s)) db.createObjectStore(s, { keyPath: 'key' })
       }
     }
@@ -125,11 +127,43 @@ export async function deleteMessage(id: string): Promise<void> {
   await (await driver()).del('messages', id)
 }
 
-/** 退出即焚：物理清空消息表与媒体缓存，联系人表保留 */
+/** 未收到 ACK 的出站信封：对方不在线先排队，上线补发，确认后出队 */
+export type OutboxItem = {
+  id: string
+  chatDid: string
+  env: Envelope
+  ts: number
+}
+
+export async function enqueueOutbox(env: Envelope, key: Uint8Array): Promise<void> {
+  const item: OutboxItem = { id: env.id ?? makeId(), chatDid: env.to, env, ts: Date.now() }
+  await (await driver()).put('outbox', item.id, await seal(item, key))
+}
+
+export async function listOutbox(key: Uint8Array): Promise<OutboxItem[]> {
+  const rows = await (await driver()).all('outbox')
+  const out = await Promise.all(
+    rows.map(async (r) => {
+      try {
+        return await unseal<OutboxItem>(r as Sealed, key)
+      } catch {
+        return null // 其他身份的记录：跳过
+      }
+    }),
+  )
+  return out.filter((x): x is OutboxItem => x !== null).sort((a, b) => a.ts - b.ts)
+}
+
+export async function dequeueOutbox(id: string): Promise<void> {
+  await (await driver()).del('outbox', id)
+}
+
+/** 退出即焚：物理清空消息表、离线队列与媒体缓存，联系人表保留 */
 export async function burnMessages(): Promise<void> {
   const d = await driver()
   await d.clear('messages')
   await d.clear('meta')
+  await d.clear('outbox')
 }
 
 export async function putContact(contact: Contact, key: Uint8Array, alias?: string): Promise<void> {

@@ -12,9 +12,11 @@ export function makeId(): string {
   return toHex(randomBytes(16))
 }
 
-/** 签名覆盖除 sig 外的全部信封字段 */
+/** 签名覆盖除 sig 外的全部信封字段；id 仅在存在时进入签名（兼容旧信封） */
 export function canonicalEnvelope(env: Omit<Envelope, 'sig'>): Uint8Array {
-  return utf8(JSON.stringify([env.v, env.to, env.from, env.fromX, env.nonce, env.ciphertext, env.ts, env.kind]))
+  const parts: (string | number | undefined)[] = [env.v, env.to, env.from, env.fromX, env.nonce, env.ciphertext, env.ts, env.kind]
+  if (env.id !== undefined) parts.push(env.id)
+  return utf8(JSON.stringify(parts))
 }
 
 export async function sealMessage(
@@ -27,6 +29,7 @@ export async function sealMessage(
   const { iv, ciphertext } = await aesEncrypt(key, utf8(JSON.stringify(plain)))
   const body: Omit<Envelope, 'sig'> = {
     v: 1,
+    id: makeId(),
     to: plain.to,
     from: plain.from,
     fromX: toHex(identity.xPub),
@@ -74,7 +77,8 @@ export function toStored(
   mediaCid?: string,
 ): StoredMessage {
   return {
-    id: makeId(),
+    // 信封 id 即本地消息 id：重复投递/重复导入落库幂等，不产生副本
+    id: envelope.id ?? makeId(),
     chatDid: direction === 'out' ? envelope.to : envelope.from,
     direction,
     senderDid: envelope.from,

@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { fromUtf8, toHex } from './crypto'
 import { createIdentity, identityFromMnemonic, persistIdentity, loadPersistedIdentity, clearPersistedIdentity } from './identity'
-import { openMessage, sealMessage, toStored } from './messaging'
+import { makeId, openMessage, sealMessage, toStored } from './messaging'
 import { createBackup, importBackup } from './backup'
+import { bindOutbox, dequeueOutbox, enqueueOutbox, listOutbox } from './outbox'
 import { RelayTransport, type RelaySocket, type RelaySocketFactory } from './relay-transport'
 import { burnMessages, listContacts, listMessages, putContact, putMessage, resetVaultForTest } from './vault'
 import type { Envelope, PlainMessage } from './types'
@@ -88,33 +89,38 @@ describe('退出即焚', () => {
   })
 })
 
+/** 内存版无状态 relay：按主题转发，可模拟对端离线（未订阅即丢弃） */
+function makeMockRelayFactory(): RelaySocketFactory {
+  const sockets: (RelaySocket & { subscriptions: Set<string> })[] = []
+  return () => {
+    const socket = {
+      readyState: 0,
+      subscriptions: new Set<string>(),
+      onopen: null as ((event?: unknown) => void) | null,
+      onmessage: null as ((event: { data: unknown }) => void) | null,
+      onclose: null as (() => void) | null,
+      onerror: null as ((event?: unknown) => void) | null,
+      send(data: string) {
+        const frame = JSON.parse(data) as { type: string; topic: string; payload?: unknown }
+        if (frame.type === 'subscribe') socket.subscriptions.add(frame.topic)
+        if (frame.type === 'publish') {
+          const message = JSON.stringify({ topic: frame.topic, payload: frame.payload })
+          for (const peer of sockets) {
+            if (peer.subscriptions.has(frame.topic)) peer.onmessage?.({ data: message })
+          }
+        }
+      },
+      close() { socket.readyState = 3 },
+    }
+    sockets.push(socket)
+    setTimeout(() => { socket.readyState = 1; socket.onopen?.() }, 0)
+    return socket
+  }
+}
+
 describe('Relay 网络传输', () => {
   it('两个客户端通过无状态 relay 交换密文信封', async () => {
-    const sockets: (RelaySocket & { subscriptions: Set<string> })[] = []
-    const factory: RelaySocketFactory = () => {
-      const socket = {
-        readyState: 0,
-        subscriptions: new Set<string>(),
-        onopen: null as ((event?: unknown) => void) | null,
-        onmessage: null as ((event: { data: unknown }) => void) | null,
-        onclose: null as (() => void) | null,
-        onerror: null as ((event?: unknown) => void) | null,
-        send(data: string) {
-          const frame = JSON.parse(data) as { type: string; topic: string; payload?: unknown }
-          if (frame.type === 'subscribe') socket.subscriptions.add(frame.topic)
-          if (frame.type === 'publish') {
-            const message = JSON.stringify({ topic: frame.topic, payload: frame.payload })
-            for (const peer of sockets) {
-              if (peer.subscriptions.has(frame.topic)) peer.onmessage?.({ data: message })
-            }
-          }
-        },
-        close() { socket.readyState = 3 },
-      }
-      sockets.push(socket)
-      setTimeout(() => { socket.readyState = 1; socket.onopen?.() }, 0)
-      return socket
-    }
+    const factory = makeMockRelayFactory()
     const alice = createIdentity()
     const bob = createIdentity()
     const a = new RelayTransport(alice.did, 'A', ['ws://mock'], factory)
@@ -130,6 +136,70 @@ describe('Relay 网络传输', () => {
     expect(await openMessage(received[0], bob, alice.xPubHex, alice.edPubHex)).toMatchObject({ text: plain.text })
     a.stop()
     b.stop()
+  })
+})
+
+describe('离线消息队列与 ACK 补发', () => {
+  it('信封带唯一 id 且被签名覆盖，篡改 id 拒收', async () => {
+    const alice = createIdentity()
+    const bob = createIdentity()
+    const env = await sealMessage({ ...plain, from: alice.did, to: bob.did }, alice, bob.xPubHex)
+    expect(env.id).toBeTruthy()
+    expect((await openMessage(env, bob, alice.xPubHex, alice.edPubHex)).text).toBe(plain.text)
+    await expect(openMessage({ ...env, id: makeId() }, bob, alice.xPubHex, alice.edPubHex)).rejects.toThrow('签名校验失败')
+  })
+
+  it('未确认信封入队，ACK 出队，退出即焚清队列', async () => {
+    await resetVaultForTest()
+    const alice = createIdentity()
+    const bob = createIdentity()
+    const env = await sealMessage({ ...plain, from: alice.did, to: bob.did }, alice, bob.xPubHex)
+    await enqueueOutbox(env, alice.vaultKey)
+    expect(await listOutbox(alice.vaultKey)).toHaveLength(1)
+    await dequeueOutbox(env.id!)
+    expect(await listOutbox(alice.vaultKey)).toHaveLength(0)
+    await enqueueOutbox(env, alice.vaultKey)
+    await burnMessages()
+    expect(await listOutbox(alice.vaultKey)).toHaveLength(0)
+  })
+
+  it('对端离线先排队，上线补发，ACK 后出队', async () => {
+    await resetVaultForTest()
+    const factory = makeMockRelayFactory()
+    const alice = createIdentity()
+    const bob = createIdentity()
+    const a = new RelayTransport(alice.did, 'A', ['ws://mock'], factory)
+    const binding = bindOutbox(a, alice.vaultKey)
+    a.start()
+    await new Promise((r) => setTimeout(r, 10))
+    const env = await sealMessage({ ...plain, from: alice.did, to: bob.did }, alice, bob.xPubHex)
+    await enqueueOutbox(env, alice.vaultKey)
+    a.sendEnvelope(env) // B 不在线：仅排队，无法投递
+    await new Promise((r) => setTimeout(r, 10))
+    expect(await listOutbox(alice.vaultKey)).toHaveLength(1)
+
+    const received: Envelope[] = []
+    const b = new RelayTransport(bob.did, 'B', ['ws://mock'], factory)
+    b.onEnvelope((e) => received.push(e))
+    b.start()
+    await new Promise((r) => setTimeout(r, 10))
+    await binding.flush(bob.did) // 上线补发
+    await new Promise((r) => setTimeout(r, 10))
+    expect(received.map((e) => e.id)).toEqual([env.id])
+    expect((await openMessage(received[0], bob, alice.xPubHex, alice.edPubHex)).text).toBe(plain.text)
+    expect(await listOutbox(alice.vaultKey)).toHaveLength(0) // 接收端自动 ACK，已出队
+    a.stop()
+    b.stop()
+  })
+
+  it('重复投递按信封 id 幂等落库，不产生副本', async () => {
+    await resetVaultForTest()
+    const alice = createIdentity()
+    const bob = createIdentity()
+    const env = await sealMessage({ ...plain, from: alice.did, to: bob.did }, alice, bob.xPubHex)
+    await putMessage(toStored(env, 'in'), bob.vaultKey)
+    await putMessage(toStored(env, 'in'), bob.vaultKey)
+    expect(await listMessages(bob.vaultKey)).toHaveLength(1)
   })
 })
 

@@ -6,6 +6,7 @@ type Wire =
   | { t: 'hello'; did: string; name: string; ts: number }
   | { t: 'bye'; did: string }
   | { t: 'msg'; env: Envelope }
+  | { t: 'msgack'; id: string; from: string; to: string }
   | { t: 'chunk'; id: string; from: string; to: string; index: number; total: number; data: string; mode: TransferMode; name: string }
   | { t: 'ack'; id: string; from: string; to: string; index: number }
   | { t: 'cancel'; id: string; from: string; to: string }
@@ -32,6 +33,8 @@ export type ReceivedFile = { id: string; from: string; to: string; name: string;
 export interface Transport {
   peerList(): Peer[]
   onEnvelope(handler: (env: Envelope) => void): void
+  /** 消息级 ACK：对端确认收到信封（按信封 id） */
+  onAck(handler: (envelopeId: string, from: string) => void): void
   onPeers(handler: (peers: Peer[]) => void): void
   onFile(handler: (file: ReceivedFile) => void): void
   sendEnvelope(env: Envelope): void
@@ -64,6 +67,7 @@ export class P2PTransport implements Transport {
   private outgoing = new Map<string, Outgoing>()
   private incoming = new Map<string, Incoming>()
   private envelopeHandlers: ((env: Envelope) => void)[] = []
+  private ackHandlers: ((id: string, from: string) => void)[] = []
   private peerHandlers: ((peers: Peer[]) => void)[] = []
   private fileHandlers: ((file: ReceivedFile) => void)[] = []
 
@@ -73,7 +77,18 @@ export class P2PTransport implements Transport {
   ) {
     this.chat.onmessage = (e: MessageEvent<Wire>) => {
       const msg = e.data
-      if (msg.t === 'msg') this.envelopeHandlers.forEach((h) => h(msg.env))
+      if (msg.t === 'msg') {
+        this.envelopeHandlers.forEach((h) => h(msg.env))
+        // 收到即回 ACK；带 id 的信封补发/重复投递都依赖它出队
+        if (msg.env.id && msg.env.to === this.did) {
+          this.chat.postMessage({ t: 'msgack', id: msg.env.id, from: this.did, to: msg.env.from } satisfies Wire)
+        }
+        return
+      }
+      if (msg.t === 'msgack') {
+        if (msg.to !== this.did) return
+        this.ackHandlers.forEach((h) => h(msg.id, msg.from))
+      }
     }
     this.transfer.onmessage = (e: MessageEvent<Wire>) => this.onWire(e.data)
   }
@@ -102,6 +117,10 @@ export class P2PTransport implements Transport {
 
   onEnvelope(handler: (env: Envelope) => void) {
     this.envelopeHandlers.push(handler)
+  }
+
+  onAck(handler: (id: string, from: string) => void) {
+    this.ackHandlers.push(handler)
   }
 
   onPeers(handler: (peers: Peer[]) => void) {
