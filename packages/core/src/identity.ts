@@ -1,7 +1,7 @@
 import { generateMnemonic, mnemonicToSeedSync, validateMnemonic } from 'bip39'
 import { ed25519, x25519 } from '@noble/curves/ed25519'
 import { derive, fingerprint, fromHex, toHex } from './crypto'
-import { getSecureStore } from './platform'
+import { getBiometricStore, getSecureStore } from './platform'
 import type { Contact } from './types'
 
 export type IdentityMaterial = {
@@ -19,7 +19,9 @@ export type IdentityMaterial = {
   backupKey: Uint8Array
 }
 
-const SEED_KEY = 'nexuschat.identity.seed.v1'
+export const SEED_KEY = 'nexuschat.identity.seed.v1'
+export const LOCK_KEY = 'nexuschat.lock.v1'
+export const BIOMETRIC_KEY = 'nexuschat.lockkey'
 
 export function didFromPubs(edPub: Uint8Array, xPub: Uint8Array): string {
   return `did:key:0x${toHex(edPub)}.${toHex(xPub)}`
@@ -107,7 +109,11 @@ export async function persistIdentity(identity: IdentityMaterial): Promise<void>
 }
 
 export async function clearPersistedIdentity(): Promise<void> {
-  await getSecureStore().removeItem(SEED_KEY)
+  const store = getSecureStore()
+  await store.removeItem(SEED_KEY)
+  await store.removeItem(LOCK_KEY)
+  const biometric = getBiometricStore()
+  if (biometric) await biometric.clear(BIOMETRIC_KEY)
 }
 
 export async function loadPersistedIdentity(): Promise<IdentityMaterial | null> {

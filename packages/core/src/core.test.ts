@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { fromUtf8, toHex } from './crypto'
-import { createIdentity, identityFromMnemonic } from './identity'
+import { createIdentity, identityFromMnemonic, persistIdentity, loadPersistedIdentity, clearPersistedIdentity } from './identity'
 import { openMessage, sealMessage, toStored } from './messaging'
 import { createBackup, importBackup } from './backup'
 import { RelayTransport, type RelaySocket, type RelaySocketFactory } from './relay-transport'
 import { burnMessages, listContacts, listMessages, putContact, putMessage, resetVaultForTest } from './vault'
 import type { Envelope, PlainMessage } from './types'
+import {
+  changeLockPassword, getLockStatus, removeLocalLock, setBiometricEnabled, setLocalLock,
+  unlockWithBiometric, unlockWithPassword,
+} from './applock'
+import { setBiometricStore } from './platform'
 
 const plain: PlainMessage = {
   kind: 'text',
@@ -126,4 +131,52 @@ describe('Relay 网络传输', () => {
     a.stop()
     b.stop()
   })
+})
+
+describe('本地密码锁', () => {
+  it('设置本地密码后可用密码解锁，错误密码被拒', async () => {
+    await clearPersistedIdentity()
+    const identity = createIdentity()
+    await persistIdentity(identity)
+    await setLocalLock('wallet-pass', false)
+    expect(await getLockStatus()).toMatchObject({ locked: true, biometric: false })
+    expect(await loadPersistedIdentity()).toBeNull()
+    expect((await unlockWithPassword('wallet-pass'))?.did).toBe(identity.did)
+    expect(await unlockWithPassword('wrong-pass')).toBeNull()
+    await clearPersistedIdentity()
+  }, 30000)
+
+  it('支持生物识别解锁，关闭后清除凭据', async () => {
+    const biometricMem = new Map<string, string>()
+    setBiometricStore({
+      save: async (key, value) => { biometricMem.set(key, value) },
+      load: async (key) => biometricMem.get(key) ?? null,
+      clear: async (key) => { biometricMem.delete(key) },
+    })
+    await clearPersistedIdentity()
+    const identity = createIdentity()
+    await persistIdentity(identity)
+    await setLocalLock('bio-pass', true)
+    expect(await getLockStatus()).toMatchObject({ locked: true, biometric: true })
+    expect((await unlockWithBiometric())?.did).toBe(identity.did)
+    await setBiometricEnabled('bio-pass', false)
+    expect(await getLockStatus()).toMatchObject({ locked: true, biometric: false })
+    expect(await unlockWithBiometric()).toBeNull()
+    await clearPersistedIdentity()
+    setBiometricStore(null)
+  }, 30000)
+
+  it('修改密码与移除密码行为正确', async () => {
+    await clearPersistedIdentity()
+    const identity = createIdentity()
+    await persistIdentity(identity)
+    await setLocalLock('old-pass-1', false)
+    await changeLockPassword('old-pass-1', 'new-pass-1')
+    expect(await unlockWithPassword('old-pass-1')).toBeNull()
+    expect((await unlockWithPassword('new-pass-1'))?.did).toBe(identity.did)
+    await removeLocalLock('new-pass-1')
+    expect(await getLockStatus()).toMatchObject({ locked: false })
+    expect((await loadPersistedIdentity())?.did).toBe(identity.did)
+    await clearPersistedIdentity()
+  }, 30000)
 })

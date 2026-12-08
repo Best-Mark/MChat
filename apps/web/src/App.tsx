@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { Onboarding } from './components/Onboarding'
 import { createBackup, importBackup, recordToStored } from '@nexuschat/core/backup'
+import {
+  changeLockPassword, getLockStatus, removeLocalLock, setBiometricEnabled, setLocalLock,
+  unlockWithBiometric, unlockWithPassword, type LockStatus,
+} from '@nexuschat/core/applock'
 import { randomBytes, toB64, toHex } from '@nexuschat/core/crypto'
 import {
   clearPersistedIdentity,
@@ -14,6 +18,7 @@ import {
   type IdentityMaterial,
 } from '@nexuschat/core/identity'
 import { makeId, openMessage, sealMessage, toStored } from '@nexuschat/core/messaging'
+import { getBiometricStore } from '@nexuschat/core/platform'
 import { RelayTransport } from '@nexuschat/core/relay-transport'
 import { P2PTransport, type ReceivedFile, type Transport } from '@nexuschat/core/transport'
 import type { Contact, PlainMessage, StoredMessage, TransferMode } from '@nexuschat/core/types'
@@ -44,7 +49,7 @@ export default function App() {
   const [draft, setDraft] = useState('')
   const [peers, setPeers] = useState<PeerView[]>([])
   const [toast, setToast] = useState<Toast | null>(null)
-  const [sheet, setSheet] = useState<'add' | 'qr' | 'logout' | 'media' | null>(null)
+  const [sheet, setSheet] = useState<'add' | 'qr' | 'logout' | 'media' | 'lock' | null>(null)
   const [didInput, setDidInput] = useState('')
   const [aliasInput, setAliasInput] = useState('')
   const [mode, setMode] = useState<TransferMode>('lan')
@@ -54,6 +59,20 @@ export default function App() {
   const [busy, setBusy] = useState(false)
   const [mediaName, setMediaName] = useState('图片-演示.jpg')
   const [log, setLog] = useState<string[]>([])
+  const [locked, setLocked] = useState(false)
+  const [lockBio, setLockBio] = useState(false)
+  const [lockStatus, setLockStatus] = useState<LockStatus>({ locked: false, biometric: false })
+  const [lockMode, setLockMode] = useState<'set' | 'change' | 'bio' | 'off'>('set')
+  const [unlockPass, setUnlockPass] = useState('')
+  const [unlockErr, setUnlockErr] = useState('')
+  const [pwOld, setPwOld] = useState('')
+  const [pw1, setPw1] = useState('')
+  const [pw2, setPw2] = useState('')
+  const [bioOn, setBioOn] = useState(false)
+  const [lockBusy, setLockBusy] = useState(false)
+
+  /** 生物识别存储由移动端注入；Web 端默认没有，界面自动隐藏相关选项 */
+  const bioCapable = getBiometricStore() !== null
 
   const transport = useRef<Transport | null>(null)
   const identityRef = useRef<IdentityMaterial | null>(null)
@@ -160,6 +179,21 @@ export default function App() {
   useEffect(() => {
     let alive = true
     void (async () => {
+      const status = await getLockStatus()
+      if (!alive) return
+      if (status.locked) {
+        setLockBio(status.biometric)
+        setLocked(true)
+        setBooting(false)
+        if (status.biometric) {
+          const id = await unlockWithBiometric()
+          if (!alive || !id) return
+          setBooting(true)
+          await bootstrap(id)
+          setLocked(false)
+        }
+        return
+      }
       const restored = await loadPersistedIdentity()
       if (!alive) return
       if (restored) await bootstrap(restored)
@@ -171,6 +205,97 @@ export default function App() {
       transport.current = null
     }
   }, [bootstrap])
+
+  useEffect(() => {
+    if (identity) void getLockStatus().then(setLockStatus)
+  }, [identity])
+
+  async function submitUnlock() {
+    if (lockBusy || !unlockPass) return
+    setLockBusy(true)
+    setUnlockErr('')
+    setBooting(true)
+    try {
+      const id = await unlockWithPassword(unlockPass)
+      if (!id) {
+        setBooting(false)
+        setUnlockErr('密码错误，请重试')
+        return
+      }
+      await bootstrap(id)
+      setLocked(false)
+      setUnlockPass('')
+    } finally {
+      setLockBusy(false)
+    }
+  }
+
+  async function bioUnlock() {
+    if (lockBusy) return
+    setLockBusy(true)
+    setUnlockErr('')
+    setBooting(true)
+    try {
+      const id = await unlockWithBiometric()
+      if (!id) {
+        setBooting(false)
+        setUnlockErr('生物识别未通过，请输入密码')
+        return
+      }
+      await bootstrap(id)
+      setLocked(false)
+    } finally {
+      setLockBusy(false)
+    }
+  }
+
+  async function forgetLock() {
+    await clearPersistedIdentity()
+    setLocked(false)
+    setLockBio(false)
+    setLockStatus({ locked: false, biometric: false })
+    setUnlockPass('')
+    setUnlockErr('')
+  }
+
+  function openLockSheet(mode: 'set' | 'change' | 'bio' | 'off') {
+    setLockMode(mode)
+    setPwOld('')
+    setPw1('')
+    setPw2('')
+    setBioOn(false)
+    setSheet('lock')
+  }
+
+  async function submitLockForm() {
+    if (lockBusy) return
+    setLockBusy(true)
+    try {
+      if (lockMode === 'set') {
+        if (pw1.length < 6) throw new Error('本地密码至少 6 位')
+        if (pw1 !== pw2) throw new Error('两次输入的密码不一致')
+        await setLocalLock(pw1, bioCapable && bioOn)
+        showToast('本地密码已设置，下次启动需解锁', 'ok')
+      } else if (lockMode === 'change') {
+        if (pw1.length < 6) throw new Error('新密码至少 6 位')
+        if (pw1 !== pw2) throw new Error('两次输入的密码不一致')
+        await changeLockPassword(pwOld, pw1)
+        showToast('本地密码已修改', 'ok')
+      } else if (lockMode === 'bio') {
+        await setBiometricEnabled(pwOld, !lockStatus.biometric)
+        showToast(lockStatus.biometric ? '已关闭生物识别解锁' : '已启用生物识别解锁', 'ok')
+      } else {
+        await removeLocalLock(pwOld)
+        showToast('本地密码已移除', 'ok')
+      }
+      setSheet(null)
+      setLockStatus(await getLockStatus())
+    } catch (e) {
+      showToast((e as Error).message, 'error')
+    } finally {
+      setLockBusy(false)
+    }
+  }
 
   async function sendMessage(body: PlainMessage) {
     if (!identity || !activeChat) return
@@ -300,6 +425,41 @@ export default function App() {
 
   if (booting) {
     return <div className="app-shell"><div className="content"><div className="hero"><span className="chip">◆ NexusChat</span><h1>正在解锁本地身份…</h1></div></div></div>
+  }
+
+  if (locked) {
+    return (
+      <div className="app-shell">
+        <div className="content">
+          <div className="hero"><span className="chip">◆ NexusChat</span><h1>输入本地密码解锁</h1></div>
+          <div className="card">
+            <p className="muted small" style={{ lineHeight: 1.7 }}>本地密码只保存在这台设备上，用于快速解锁，不能替代助记词身份；换设备后需重新设置。</p>
+            <label>本地密码</label>
+            <input
+              className="field"
+              type="password"
+              value={unlockPass}
+              onChange={(e) => setUnlockPass(e.target.value)}
+              onKeyDown={(e) => e.key === 'Enter' && void submitUnlock()}
+              placeholder="输入本地密码"
+              autoComplete="current-password"
+            />
+            {unlockErr && <p className="small" style={{ color: 'var(--danger)', marginTop: 10 }}>{unlockErr}</p>}
+            <div style={{ height: 16 }} />
+            <button className="btn primary" disabled={lockBusy || !unlockPass} onClick={() => void submitUnlock()}>{lockBusy ? '解锁中…' : '解锁'}</button>
+            {lockBio && (
+              <>
+                <div style={{ height: 12 }} />
+                <button className="btn" disabled={lockBusy} onClick={() => void bioUnlock()}>使用面容 / 指纹解锁</button>
+              </>
+            )}
+            <div style={{ height: 20 }} />
+            <button className="btn slim" disabled={lockBusy} onClick={() => void forgetLock()}>忘记密码？清除并用助记词恢复身份</button>
+            <p className="muted small" style={{ lineHeight: 1.7, marginTop: 10 }}>这不会删除本机聊天记录；重新输入同一助记词后即可再次读取。</p>
+          </div>
+        </div>
+      </div>
+    )
   }
 
   if (!identity) return <div className="app-shell"><Onboarding onReady={(id) => { void (async () => { await persistIdentity(id); await bootstrap(id) })() }} /></div>
@@ -480,6 +640,27 @@ export default function App() {
                   <div className="word-grid">{identity.mnemonic.split(' ').map((w, i) => <div className="word" key={i}>{w}</div>)}</div>
                 </div>
               )}
+              <div className="card">
+                <div className="row between">
+                  <div>
+                    <div className="title-line">本地密码锁</div>
+                    <div className="sub-line">{lockStatus.locked ? '已启用 · 密码只存本机' : '未设置 · 可选的便利解锁'}</div>
+                  </div>
+                  <span className={`chip ${lockStatus.locked ? '' : 'warn'}`}>{lockStatus.locked ? '已启用' : '未设置'}</span>
+                </div>
+                <div className="divider" />
+                <div className="row">
+                  {!lockStatus.locked && <button className="btn slim primary" onClick={() => openLockSheet('set')}>设置本地密码</button>}
+                  {lockStatus.locked && <button className="btn slim" onClick={() => openLockSheet('change')}>修改密码</button>}
+                  {lockStatus.locked && bioCapable && (
+                    <button className="btn slim" onClick={() => openLockSheet('bio')}>{lockStatus.biometric ? '关闭生物识别' : '启用生物识别'}</button>
+                  )}
+                  {lockStatus.locked && <button className="btn slim danger" onClick={() => openLockSheet('off')}>移除密码</button>}
+                </div>
+                <p className="muted small" style={{ lineHeight: 1.7, marginTop: 12 }}>
+                  本地密码与面容/指纹只保存在这台设备上，不上传、不可恢复，用于快速解锁，不能替代助记词身份。忘记密码可在解锁页用助记词重新导入。
+                </p>
+              </div>
               <button className="btn danger" onClick={() => setSheet('logout')}>退出登录 · 销毁本机聊天记录</button>
               <p className="muted small" style={{ lineHeight: 1.7, marginTop: 16 }}>
                 退出会清空本机的全部消息与媒体缓存，仅保留身份和联系人。重新输入助记词登录后，联系人仍在，但聊天记录为空。
@@ -535,6 +716,46 @@ export default function App() {
             <input className="field" value={mediaName} onChange={(e) => setMediaName(e.target.value)} />
             <div style={{ height: 16 }} />
             <button className="btn primary" disabled={busy} onClick={sendMedia}>发送加密媒体消息</button>
+          </div>
+        </div>
+      )}
+
+      {sheet === 'lock' && (
+        <div className="sheet-mask" onClick={() => setSheet(null)}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="grabber" />
+            <h3>
+              {lockMode === 'set' ? '设置本地密码'
+                : lockMode === 'change' ? '修改本地密码'
+                : lockMode === 'bio' ? (lockStatus.biometric ? '关闭生物识别解锁' : '启用生物识别解锁')
+                : '移除本地密码'}
+            </h3>
+            <p className="muted small">本地密码只保存在这台设备上，不上传、不可恢复。</p>
+            {lockMode !== 'set' && (
+              <>
+                <label>当前密码</label>
+                <input className="field" type="password" value={pwOld} onChange={(e) => setPwOld(e.target.value)} placeholder="当前本地密码" autoComplete="current-password" />
+              </>
+            )}
+            {(lockMode === 'set' || lockMode === 'change') && (
+              <>
+                <label>{lockMode === 'change' ? '新密码（至少 6 位）' : '密码（至少 6 位）'}</label>
+                <input className="field" type="password" value={pw1} onChange={(e) => setPw1(e.target.value)} placeholder="至少 6 位" autoComplete="new-password" />
+                <label>确认密码</label>
+                <input className="field" type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} placeholder="再输入一次" autoComplete="new-password" />
+              </>
+            )}
+            {lockMode === 'set' && bioCapable && (
+              <button className="btn slim" style={{ marginTop: 12 }} onClick={() => setBioOn(!bioOn)}>
+                {bioOn ? '✓' : '○'} 同时启用面容 / 指纹解锁
+              </button>
+            )}
+            {lockMode === 'bio' && <p className="muted small">开启后可用面容 / 指纹代替输入密码；关闭会清除本机生物凭据。</p>}
+            {lockMode === 'off' && <div className="warn-box">移除后启动不再需要解锁，生物识别凭据会一并清除。</div>}
+            <div style={{ height: 16 }} />
+            <button className="btn primary" disabled={lockBusy} onClick={() => void submitLockForm()}>
+              {lockBusy ? '处理中…' : lockMode === 'off' ? '确认移除' : lockMode === 'bio' ? (lockStatus.biometric ? '确认关闭' : '确认启用') : '保存'}
+            </button>
           </div>
         </div>
       )}

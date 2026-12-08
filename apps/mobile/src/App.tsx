@@ -7,16 +7,16 @@ import DocumentPicker from 'react-native-document-picker'
 import RNFS from 'react-native-fs'
 import { QrView } from './QrView'
 import {
-  burnMessages, clearPersistedIdentity, contactFromDid, contactFromQr, createBackup,
-  createIdentity, fromB64, identityFingerprint, identityFromMnemonic, identityQrPayload,
+  burnMessages, changeLockPassword, clearPersistedIdentity, contactFromDid, contactFromQr, createBackup,
+  createIdentity, fromB64, getLockStatus, identityFingerprint, identityFromMnemonic, identityQrPayload,
   importBackup, listContacts, listMessages, loadPersistedIdentity, makeId, openMessage,
-  persistIdentity, putContact, putMessage, recordToStored, RelayTransport, sealMessage,
-  toB64, toStored,
-  type Contact, type IdentityMaterial, type Peer, type PlainMessage,
+  persistIdentity, putContact, putMessage, recordToStored, RelayTransport, removeLocalLock, sealMessage,
+  setBiometricEnabled, setLocalLock, toB64, toStored, unlockWithBiometric, unlockWithPassword,
+  type Contact, type IdentityMaterial, type LockStatus, type Peer, type PlainMessage,
   type StoredMessage, type Transport,
 } from '@nexuschat/core'
 import { RELAY_URLS } from './config'
-import { initPlatform } from './platform'
+import { initPlatform, supportsBiometric } from './platform'
 
 type Screen = 'chats' | 'contacts' | 'backup' | 'transfer' | 'me'
 type OnboardStep = 'welcome' | 'create' | 'import'
@@ -45,6 +45,18 @@ export default function App() {
   const [progress, setProgress] = useState(0)
   const [busy, setBusy] = useState(false)
   const [log, setLog] = useState<string[]>([])
+  const [locked, setLocked] = useState(false)
+  const [lockBio, setLockBio] = useState(false)
+  const [lockStatus, setLockStatus] = useState<LockStatus>({ locked: false, biometric: false })
+  const [lockSheet, setLockSheet] = useState<'set' | 'change' | 'bio' | 'off' | null>(null)
+  const [bioSupported, setBioSupported] = useState(false)
+  const [unlockPass, setUnlockPass] = useState('')
+  const [unlockErr, setUnlockErr] = useState('')
+  const [pwOld, setPwOld] = useState('')
+  const [pw1, setPw1] = useState('')
+  const [pw2, setPw2] = useState('')
+  const [bioOn, setBioOn] = useState(false)
+  const [lockBusy, setLockBusy] = useState(false)
 
   const transport = useRef<Transport | null>(null)
   const identityRef = useRef<IdentityMaterial | null>(null)
@@ -137,6 +149,23 @@ export default function App() {
     let alive = true
     void (async () => {
       await initPlatform()
+      if (!alive) return
+      setBioSupported(await supportsBiometric())
+      const status = await getLockStatus()
+      if (!alive) return
+      if (status.locked) {
+        setLockBio(status.biometric)
+        setLocked(true)
+        setReady(true)
+        if (status.biometric) {
+          const id = await unlockWithBiometric()
+          if (!alive || !id) return
+          setReady(false)
+          await bootstrap(id)
+          setLocked(false)
+        }
+        return
+      }
       const restored = await loadPersistedIdentity()
       if (!alive) return
       if (restored) await bootstrap(restored)
@@ -148,6 +177,110 @@ export default function App() {
       transport.current = null
     }
   }, [bootstrap])
+
+  useEffect(() => {
+    if (identity) void getLockStatus().then(setLockStatus)
+  }, [identity])
+
+  async function submitUnlock() {
+    if (lockBusy || !unlockPass) return
+    setLockBusy(true)
+    setUnlockErr('')
+    setReady(false)
+    try {
+      const id = await unlockWithPassword(unlockPass)
+      if (!id) {
+        setReady(true)
+        setUnlockErr('密码错误，请重试')
+        return
+      }
+      await bootstrap(id)
+      setLocked(false)
+      setUnlockPass('')
+    } finally {
+      setLockBusy(false)
+    }
+  }
+
+  async function bioUnlock() {
+    if (lockBusy) return
+    setLockBusy(true)
+    setUnlockErr('')
+    setReady(false)
+    try {
+      const id = await unlockWithBiometric()
+      if (!id) {
+        setReady(true)
+        setUnlockErr('生物识别未通过，请输入密码')
+        return
+      }
+      await bootstrap(id)
+      setLocked(false)
+    } finally {
+      setLockBusy(false)
+    }
+  }
+
+  function forgetLock() {
+    Alert.alert(
+      '忘记本地密码',
+      '将清除本机的本地密码与生物识别凭据，需重新输入助记词进入。本机聊天记录不会被删除。',
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '继续',
+          style: 'destructive',
+          onPress: () => void (async () => {
+            await clearPersistedIdentity()
+            setLocked(false)
+            setLockBio(false)
+            setLockStatus({ locked: false, biometric: false })
+            setUnlockPass('')
+            setUnlockErr('')
+            setOnboardStep('welcome')
+          })(),
+        },
+      ],
+    )
+  }
+
+  function openLockSheet(mode: 'set' | 'change' | 'bio' | 'off') {
+    setLockSheet(mode)
+    setPwOld('')
+    setPw1('')
+    setPw2('')
+    setBioOn(false)
+  }
+
+  async function submitLockForm() {
+    if (lockBusy || !lockSheet) return
+    setLockBusy(true)
+    try {
+      if (lockSheet === 'set') {
+        if (pw1.length < 6) throw new Error('本地密码至少 6 位')
+        if (pw1 !== pw2) throw new Error('两次输入的密码不一致')
+        await setLocalLock(pw1, bioSupported && bioOn)
+        notify('本地密码已设置', '下次启动需解锁')
+      } else if (lockSheet === 'change') {
+        if (pw1.length < 6) throw new Error('新密码至少 6 位')
+        if (pw1 !== pw2) throw new Error('两次输入的密码不一致')
+        await changeLockPassword(pwOld, pw1)
+        notify('本地密码已修改')
+      } else if (lockSheet === 'bio') {
+        await setBiometricEnabled(pwOld, !lockStatus.biometric)
+        notify(lockStatus.biometric ? '已关闭生物识别解锁' : '已启用生物识别解锁')
+      } else {
+        await removeLocalLock(pwOld)
+        notify('本地密码已移除')
+      }
+      setLockSheet(null)
+      setLockStatus(await getLockStatus())
+    } catch (e) {
+      notify('操作失败', (e as Error).message)
+    } finally {
+      setLockBusy(false)
+    }
+  }
 
   async function enterWith(id: IdentityMaterial) {
     await persistIdentity(id)
@@ -274,6 +407,9 @@ export default function App() {
             setActiveChat(null)
             setScreen('chats')
             setOnboardStep('welcome')
+            setLocked(false)
+            setLockBio(false)
+            setLockStatus({ locked: false, biometric: false })
             setReady(true)
           })(),
         },
@@ -283,6 +419,38 @@ export default function App() {
 
   if (!ready) {
     return <SafeAreaView style={styles.center}><ActivityIndicator size="large" color="#5eead4" /><Text style={styles.muted}>正在解锁本地身份…</Text></SafeAreaView>
+  }
+
+  if (locked) {
+    return (
+      <SafeAreaView style={styles.safe}>
+        <ScrollView contentContainerStyle={styles.content}>
+          <Text style={styles.h1}>NexusChat</Text>
+          <Text style={styles.lead}>输入本地密码解锁。本地密码只保存在这台设备上，不能替代助记词身份。</Text>
+          <TextInput
+            style={styles.input}
+            value={unlockPass}
+            onChangeText={setUnlockPass}
+            placeholder="本地密码"
+            placeholderTextColor="#8b97b5"
+            secureTextEntry
+          />
+          {unlockErr ? <Text style={styles.err}>{unlockErr}</Text> : null}
+          <TouchableOpacity style={styles.primary} disabled={lockBusy || !unlockPass} onPress={() => void submitUnlock()}>
+            <Text style={styles.primaryText}>{lockBusy ? '解锁中…' : '解锁'}</Text>
+          </TouchableOpacity>
+          {lockBio && (
+            <TouchableOpacity style={styles.btn} disabled={lockBusy} onPress={() => void bioUnlock()}>
+              <Text style={styles.btnText}>面容 / 指纹解锁</Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity style={styles.btn} disabled={lockBusy} onPress={forgetLock}>
+            <Text style={styles.btnText}>忘记密码？用助记词重新导入</Text>
+          </TouchableOpacity>
+          <Text style={styles.muted}>重新导入需要你的助记词；本机聊天记录不会被删除。</Text>
+        </ScrollView>
+      </SafeAreaView>
+    )
   }
 
   if (!identity) {
@@ -430,6 +598,31 @@ export default function App() {
                   {identity.mnemonic.split(' ').map((w, i) => <Text key={i} style={styles.word}>{w}</Text>)}
                 </View>
               ) : null}
+              <Text style={styles.section}>本地密码锁</Text>
+              <View style={styles.card}>
+                <Text style={styles.title}>{lockStatus.locked ? '已启用本地密码' : '未设置本地密码'}</Text>
+                <Text style={styles.muted}>密码与面容/指纹只保存在这台设备上，不上传、不可恢复，用于快速解锁，不能替代助记词身份。</Text>
+              </View>
+              {!lockStatus.locked && (
+                <TouchableOpacity style={styles.primary} onPress={() => openLockSheet('set')}>
+                  <Text style={styles.primaryText}>设置本地密码</Text>
+                </TouchableOpacity>
+              )}
+              {lockStatus.locked && (
+                <>
+                  <TouchableOpacity style={styles.btn} onPress={() => openLockSheet('change')}>
+                    <Text style={styles.btnText}>修改本地密码</Text>
+                  </TouchableOpacity>
+                  {bioSupported && (
+                    <TouchableOpacity style={styles.btn} onPress={() => openLockSheet('bio')}>
+                      <Text style={styles.btnText}>{lockStatus.biometric ? '关闭面容 / 指纹解锁' : '启用面容 / 指纹解锁'}</Text>
+                    </TouchableOpacity>
+                  )}
+                  <TouchableOpacity style={styles.btn} onPress={() => openLockSheet('off')}>
+                    <Text style={styles.btnText}>移除本地密码</Text>
+                  </TouchableOpacity>
+                </>
+              )}
               <TouchableOpacity style={styles.danger} onPress={logout}><Text style={styles.primaryText}>退出登录 · 销毁本机聊天记录</Text></TouchableOpacity>
             </>
           )}
@@ -466,6 +659,40 @@ export default function App() {
           </View>
         </View>
       </Modal>
+
+      <Modal visible={lockSheet !== null} transparent animationType="slide" onRequestClose={() => setLockSheet(null)}>
+        <View style={styles.modalMask}>
+          <View style={styles.modal}>
+            <Text style={styles.h2}>
+              {lockSheet === 'set' ? '设置本地密码'
+                : lockSheet === 'change' ? '修改本地密码'
+                : lockSheet === 'bio' ? (lockStatus.biometric ? '关闭面容 / 指纹解锁' : '启用面容 / 指纹解锁')
+                : '移除本地密码'}
+            </Text>
+            <Text style={styles.muted}>本地密码只保存在这台设备上，不上传、不可恢复。</Text>
+            {lockSheet !== 'set' && (
+              <TextInput style={styles.input} value={pwOld} onChangeText={setPwOld} placeholder="当前本地密码" placeholderTextColor="#8b97b5" secureTextEntry />
+            )}
+            {(lockSheet === 'set' || lockSheet === 'change') && (
+              <>
+                <TextInput style={styles.input} value={pw1} onChangeText={setPw1} placeholder="新密码（至少 6 位）" placeholderTextColor="#8b97b5" secureTextEntry />
+                <TextInput style={styles.input} value={pw2} onChangeText={setPw2} placeholder="确认新密码" placeholderTextColor="#8b97b5" secureTextEntry />
+              </>
+            )}
+            {lockSheet === 'set' && bioSupported && (
+              <TouchableOpacity style={styles.btn} onPress={() => setBioOn(!bioOn)}>
+                <Text style={styles.btnText}>{bioOn ? '✓' : '○'} 同时启用面容 / 指纹解锁</Text>
+              </TouchableOpacity>
+            )}
+            {lockSheet === 'bio' && <Text style={styles.muted}>开启后可用面容 / 指纹代替输入密码；关闭会清除本机生物凭据。</Text>}
+            {lockSheet === 'off' && <Text style={styles.muted}>移除后启动不再需要解锁，生物识别凭据会一并清除。</Text>}
+            <TouchableOpacity style={styles.primary} disabled={lockBusy} onPress={() => void submitLockForm()}>
+              <Text style={styles.primaryText}>{lockBusy ? '处理中…' : '确认'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.btn} onPress={() => setLockSheet(null)}><Text style={styles.btnText}>取消</Text></TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   )
 }
@@ -481,6 +708,7 @@ const styles = StyleSheet.create({
   section: { color: '#8b97b5', fontSize: 12, letterSpacing: 1, marginTop: 18, marginBottom: 10 },
   title: { color: '#e9eefc', fontWeight: '700', marginBottom: 6 },
   muted: { color: '#8b97b5', fontSize: 13, lineHeight: 20 },
+  err: { color: '#fb7185', marginBottom: 12 },
   tiny: { color: '#8b97b5', fontSize: 11, marginTop: 4 },
   link: { color: '#5eead4', fontSize: 13 },
   mono: { color: '#8b97b5', fontFamily: 'monospace', fontSize: 11, lineHeight: 18, marginVertical: 8 },

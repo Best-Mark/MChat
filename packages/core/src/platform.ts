@@ -36,8 +36,16 @@ export type KeyValueStore = {
   removeItem(key: string): void | Promise<void>
 }
 
+/** 生物识别安全存储：由移动端注入，Web 端不提供 */
+export type BiometricStore = {
+  save(key: string, value: string): Promise<void>
+  load(key: string): Promise<string | null>
+  clear(key: string): Promise<void>
+}
+
 let cryptoProvider: PlatformCrypto | null = null
 let secureStore: KeyValueStore | null = null
+let biometricStore: BiometricStore | null = null
 
 const fallbackMemory = new Map<string, string>()
 const memoryStore: KeyValueStore = {
@@ -86,4 +94,12 @@ export function getSecureStore(): KeyValueStore {
   if (secureStore) return secureStore
   if (typeof localStorage !== 'undefined') return localStorage
   return memoryStore
+}
+
+export function setBiometricStore(store: BiometricStore | null) {
+  biometricStore = store
+}
+
+export function getBiometricStore(): BiometricStore | null {
+  return biometricStore
 }

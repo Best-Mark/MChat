@@ -8,6 +8,7 @@
   "types": "index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./applock": "./src/applock.ts",
     "./backup": "./src/backup.ts",
     "./crypto": "./src/crypto.ts",
     "./identity": "./src/identity.ts",

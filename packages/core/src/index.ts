@@ -1,5 +1,6 @@
 export * from './types'
 export * from './platform'
+export * from './applock'
 export * from './crypto'
 export * from './identity'
 export * from './messaging'
