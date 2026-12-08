@@ -4,7 +4,7 @@ import { Landing } from './components/Landing'
 import { Onboarding } from './components/Onboarding'
 import { createBackup, importBackup, recordToStored } from '@nexuschat/core/backup'
 import {
-  changeLockPassword, getLockStatus, removeLocalLock, setBiometricEnabled, setLocalLock,
+  changeLockPassword, getLockStatus, passwordStrengthError, setBiometricEnabled, setLocalLock,
   unlockWithBiometric, unlockWithPassword, type LockStatus,
 } from '@nexuschat/core/applock'
 import { fromB64, randomBytes, toB64, toHex } from '@nexuschat/core/crypto'
@@ -90,7 +90,7 @@ export default function App() {
   const [locked, setLocked] = useState(false)
   const [lockBio, setLockBio] = useState(false)
   const [lockStatus, setLockStatus] = useState<LockStatus>({ locked: false, biometric: false })
-  const [lockMode, setLockMode] = useState<'set' | 'change' | 'bio' | 'off'>('set')
+  const [lockMode, setLockMode] = useState<'set' | 'change' | 'bio'>('set')
   const [unlockPass, setUnlockPass] = useState('')
   const [unlockErr, setUnlockErr] = useState('')
   const [pwOld, setPwOld] = useState('')
@@ -340,7 +340,7 @@ export default function App() {
     setUnlockErr('')
   }
 
-  function openLockSheet(mode: 'set' | 'change' | 'bio' | 'off') {
+  function openLockSheet(mode: 'set' | 'change' | 'bio') {
     setLockMode(mode)
     setPwOld('')
     setPw1('')
@@ -354,21 +354,20 @@ export default function App() {
     setLockBusy(true)
     try {
       if (lockMode === 'set') {
-        if (pw1.length < 6) throw new Error('本地密码至少 6 位')
+        const strengthError = passwordStrengthError(pw1)
+        if (strengthError) throw new Error(strengthError)
         if (pw1 !== pw2) throw new Error('两次输入的密码不一致')
         await setLocalLock(pw1, bioCapable && bioOn)
         showToast('本地密码已设置，下次启动需解锁', 'ok')
       } else if (lockMode === 'change') {
-        if (pw1.length < 6) throw new Error('新密码至少 6 位')
+        const strengthError = passwordStrengthError(pw1)
+        if (strengthError) throw new Error(strengthError)
         if (pw1 !== pw2) throw new Error('两次输入的密码不一致')
         await changeLockPassword(pwOld, pw1)
         showToast('本地密码已修改', 'ok')
-      } else if (lockMode === 'bio') {
+      } else {
         await setBiometricEnabled(pwOld, !lockStatus.biometric)
         showToast(lockStatus.biometric ? '已关闭生物识别解锁' : '已启用生物识别解锁', 'ok')
-      } else {
-        await removeLocalLock(pwOld)
-        showToast('本地密码已移除', 'ok')
       }
       setSheet(null)
       setLockStatus(await getLockStatus())
@@ -627,7 +626,7 @@ export default function App() {
             void (async () => {
               await persistIdentity(id)
               // 建号即锁：封装种子后 SEED_KEY 移除，下次启动必须解锁
-              if (lock) await setLocalLock(lock.password, false)
+              await setLocalLock(lock.password, false)
               await bootstrap(id)
             })()
           }}
@@ -935,7 +934,7 @@ export default function App() {
                 <div className="row between">
                   <div>
                     <div className="title-line">本地密码锁</div>
-                    <div className="sub-line">{lockStatus.locked ? '已启用 · 密码只存本机' : '未设置 · 可选的便利解锁'}</div>
+                    <div className="sub-line">{lockStatus.locked ? '已启用 · 密码只存本机' : '未设置 · 请设置本地密码'}</div>
                   </div>
                   <span className={`chip ${lockStatus.locked ? '' : 'warn'}`}>{lockStatus.locked ? '已启用' : '未设置'}</span>
                 </div>
@@ -946,7 +945,6 @@ export default function App() {
                   {lockStatus.locked && bioCapable && (
                     <button className="btn slim" onClick={() => openLockSheet('bio')}>{lockStatus.biometric ? '关闭生物识别' : '启用生物识别'}</button>
                   )}
-                  {lockStatus.locked && <button className="btn slim danger" onClick={() => openLockSheet('off')}>移除密码</button>}
                 </div>
                 <p className="muted small" style={{ lineHeight: 1.7, marginTop: 12 }}>
                   本地密码与面容/指纹只保存在这台设备上，不上传、不可恢复，用于快速解锁，不能替代助记词身份。忘记密码可在解锁页用助记词重新导入。
@@ -1036,8 +1034,7 @@ export default function App() {
             <h3>
               {lockMode === 'set' ? '设置本地密码'
                 : lockMode === 'change' ? '修改本地密码'
-                : lockMode === 'bio' ? (lockStatus.biometric ? '关闭生物识别解锁' : '启用生物识别解锁')
-                : '移除本地密码'}
+                : (lockStatus.biometric ? '关闭生物识别解锁' : '启用生物识别解锁')}
             </h3>
             <p className="muted small">本地密码只保存在这台设备上，不上传、不可恢复。</p>
             {lockMode !== 'set' && (
@@ -1048,8 +1045,11 @@ export default function App() {
             )}
             {(lockMode === 'set' || lockMode === 'change') && (
               <>
-                <label>{lockMode === 'change' ? '新密码（至少 6 位）' : '密码（至少 6 位）'}</label>
-                <input className="field" type="password" value={pw1} onChange={(e) => setPw1(e.target.value)} placeholder="至少 6 位" autoComplete="new-password" />
+                <label>{lockMode === 'change' ? '新密码（至少 8 位，含字母 / 数字 / 符号至少两类）' : '密码（至少 8 位，含字母 / 数字 / 符号至少两类）'}</label>
+                <input className="field" type="password" value={pw1} onChange={(e) => setPw1(e.target.value)} placeholder="至少 8 位，含两类字符" autoComplete="new-password" />
+                {(lockMode === 'set' || lockMode === 'change') && pw1 && passwordStrengthError(pw1) && (
+                  <p className="small" style={{ color: 'var(--danger)', marginTop: 8 }}>{passwordStrengthError(pw1)}</p>
+                )}
                 <label>确认密码</label>
                 <input className="field" type="password" value={pw2} onChange={(e) => setPw2(e.target.value)} placeholder="再输入一次" autoComplete="new-password" />
               </>
@@ -1060,10 +1060,9 @@ export default function App() {
               </button>
             )}
             {lockMode === 'bio' && <p className="muted small">开启后可用面容 / 指纹代替输入密码；关闭会清除本机生物凭据。</p>}
-            {lockMode === 'off' && <div className="warn-box">移除后启动不再需要解锁，生物识别凭据会一并清除。</div>}
             <div style={{ height: 16 }} />
             <button className="btn primary" disabled={lockBusy} onClick={() => void submitLockForm()}>
-              {lockBusy ? '处理中…' : lockMode === 'off' ? '确认移除' : lockMode === 'bio' ? (lockStatus.biometric ? '确认关闭' : '确认启用') : '保存'}
+              {lockBusy ? '处理中…' : lockMode === 'bio' ? (lockStatus.biometric ? '确认关闭' : '确认启用') : '保存'}
             </button>
           </div>
         </div>

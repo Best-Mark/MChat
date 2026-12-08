@@ -15,6 +15,40 @@ type LockConfig = {
 
 const PBKDF2_ITERATIONS = 310000
 
+const WEAK_PASSWORDS = [
+  'password', 'passw0rd', '12345678', '123456789', '1234567890', 'qwerty', 'qwertyuiop',
+  'abc123', 'admin', 'letmein', 'iloveyou', 'monkey', 'dragon', '111111', '000000',
+  '888888', '666666', '5201314', 'a1234567', 'abcd1234', '1qaz2wsx',
+]
+
+/** 连续升/降序字符（如 12345678 / hgfedcba）整体判定 */
+function isSequential(value: string): boolean {
+  if (value.length < 4) return false
+  let asc = true
+  let desc = true
+  for (let i = 1; i < value.length; i++) {
+    const diff = value.charCodeAt(i) - value.charCodeAt(i - 1)
+    if (diff !== 1) asc = false
+    if (diff !== -1) desc = false
+  }
+  return asc || desc
+}
+
+/**
+ * 本地密码强度校验（唯一真相源）：至少 8 位、字母/数字/符号至少两类，
+ * 拒绝常见弱密码、纯重复字符与连续/键盘顺序。返回 null 表示合格。
+ */
+export function passwordStrengthError(password: string): string | null {
+  if (password.length < 8) return '本地密码至少 8 位'
+  const classes = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^a-zA-Z0-9]/].filter((re) => re.test(password)).length
+  if (classes < 2) return '需包含字母、数字、符号中的至少两类'
+  const lower = password.toLowerCase()
+  if (WEAK_PASSWORDS.includes(lower)) return '这个密码太常见，容易被猜到，请换一个'
+  if (/^(.)\1+$/.test(password)) return '不能是同一个字符的重复'
+  if (isSequential(lower)) return '不能是连续或键盘顺序的字符'
+  return null
+}
+
 function deriveLockKey(password: string, salt: Uint8Array): Uint8Array {
   return pbkdf2(sha256, utf8(password), salt, { c: PBKDF2_ITERATIONS, dkLen: 32 })
 }
@@ -50,7 +84,8 @@ export async function getLockStatus(): Promise<LockStatus> {
 
 /** 用当前已登录身份设置本地密码；密码只存本机，换设备可重新设置 */
 export async function setLocalLock(password: string, enableBiometric: boolean): Promise<void> {
-  if (password.length < 6) throw new Error('本地密码至少 6 位')
+  const strengthError = passwordStrengthError(password)
+  if (strengthError) throw new Error(strengthError)
   const store = getSecureStore()
   const rawSeed = await store.getItem(SEED_KEY)
   if (!rawSeed) throw new Error('当前没有可封装的身份')
@@ -120,7 +155,8 @@ export async function setBiometricEnabled(password: string, enabled: boolean): P
 }
 
 export async function changeLockPassword(oldPassword: string, newPassword: string): Promise<void> {
-  if (newPassword.length < 6) throw new Error('本地密码至少 6 位')
+  const strengthError = passwordStrengthError(newPassword)
+  if (strengthError) throw new Error(strengthError)
   const config = await readLockConfig()
   if (!config) throw new Error('当前没有本地密码')
   const identity = await unlockWithPassword(oldPassword)

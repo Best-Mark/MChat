@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react'
+import { passwordStrengthError } from '@nexuschat/core/applock'
 import { createIdentity, identityFromMnemonic, type IdentityMaterial } from '@nexuschat/core/identity'
 
 type Step = 'welcome' | 'create' | 'import' | 'lock'
 
 export function Onboarding({ onReady, onBack }: {
-  onReady: (identity: IdentityMaterial, lock?: { password: string }) => void
+  onReady: (identity: IdentityMaterial, lock: { password: string }) => void
   onBack?: () => void
 }) {
   const [step, setStep] = useState<Step>('welcome')
@@ -35,15 +36,14 @@ export function Onboarding({ onReady, onBack }: {
     }
   }
 
-  const enterWith = (withLock: boolean) => {
+  const submitLock = () => {
     const identity = pending.current
     if (!identity) return
-    if (withLock) {
-      if (lockPw1.length < 6) { setError('本地密码至少 6 位'); return }
-      if (lockPw1 !== lockPw2) { setError('两次输入的密码不一致'); return }
-    }
+    const strengthError = passwordStrengthError(lockPw1)
+    if (strengthError) { setError(strengthError); return }
+    if (lockPw1 !== lockPw2) { setError('两次输入的密码不一致'); return }
     setError('')
-    onReady(identity, withLock ? { password: lockPw1 } : undefined)
+    onReady(identity, { password: lockPw1 })
   }
 
   if (step === 'welcome') {
@@ -110,25 +110,25 @@ export function Onboarding({ onReady, onBack }: {
   }
 
   if (step === 'lock') {
+    const pwErr = lockPw1 ? passwordStrengthError(lockPw1) : null
     return (
       <div className="content">
         <div className="hero">
-          <span className="chip">可跳过 · 只存本机</span>
+          <span className="chip">只保存在这台设备上</span>
           <h1 style={{ fontSize: 24 }}>设置本地密码</h1>
           <p>用于打开 App 时快速解锁，只保存在这台设备上，不能替代助记词身份，换设备后需重新设置。</p>
         </div>
         <div className="card">
-          <label>本地密码（至少 6 位）</label>
-          <input className="field" type="password" value={lockPw1} onChange={(e) => setLockPw1(e.target.value)} placeholder="至少 6 位" autoComplete="new-password" />
+          <label>本地密码（至少 8 位，含字母 / 数字 / 符号至少两类）</label>
+          <input className="field" type="password" value={lockPw1} onChange={(e) => setLockPw1(e.target.value)} placeholder="至少 8 位，含两类字符" autoComplete="new-password" />
+          {pwErr && <p className="small" style={{ color: 'var(--danger)', marginTop: 8 }}>{pwErr}</p>}
           <label>确认密码</label>
           <input className="field" type="password" value={lockPw2} onChange={(e) => setLockPw2(e.target.value)} placeholder="再输入一次" autoComplete="new-password" />
           {error && <p className="small" style={{ color: 'var(--danger)', marginTop: 10 }}>{error}</p>}
         </div>
-        <button className="btn primary" onClick={() => enterWith(true)}>设置并进入 NexusChat</button>
-        <div style={{ height: 10 }} />
-        <button className="btn" onClick={() => enterWith(false)}>暂不设置，直接进入</button>
+        <button className="btn primary" onClick={submitLock}>设置并进入 NexusChat</button>
         <p className="muted small" style={{ lineHeight: 1.7, marginTop: 16 }}>
-          暂不设置也可以，稍后在「我的 → 本地密码锁」随时开启。忘记本地密码时可用助记词重新导入身份。
+          忘记本地密码时，可用助记词重新导入身份；本地密码可在「我的 → 本地密码锁」中修改。
         </p>
       </div>
     )

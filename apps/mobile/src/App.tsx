@@ -9,8 +9,8 @@ import { QrView } from './QrView'
 import {
   bindOutbox, burnMessages, changeLockPassword, clearPersistedIdentity, contactFromDid, contactFromQr, createBackup,
   createIdentity, enqueueOutbox, fromB64, getLockStatus, identityFingerprint, identityFromMnemonic, identityQrPayload,
-  importBackup, listContacts, listMessages, loadPersistedIdentity, makeId, openMessage,
-  persistIdentity, putContact, putMessage, recordToStored, RelayTransport, removeLocalLock, sealMessage,
+  importBackup, listContacts, listMessages, loadPersistedIdentity, makeId, openMessage, passwordStrengthError,
+  persistIdentity, putContact, putMessage, recordToStored, RelayTransport, sealMessage,
   setBiometricEnabled, setLocalLock, toB64, toStored, unlockWithBiometric, unlockWithPassword,
   type Contact, type IdentityMaterial, type LockStatus, type Peer, type PlainMessage,
   type StoredMessage, type Transport, type TransferMode,
@@ -48,7 +48,7 @@ export default function App() {
   const [locked, setLocked] = useState(false)
   const [lockBio, setLockBio] = useState(false)
   const [lockStatus, setLockStatus] = useState<LockStatus>({ locked: false, biometric: false })
-  const [lockSheet, setLockSheet] = useState<'set' | 'change' | 'bio' | 'off' | null>(null)
+  const [lockSheet, setLockSheet] = useState<'set' | 'change' | 'bio' | null>(null)
   const [bioSupported, setBioSupported] = useState(false)
   const [unlockPass, setUnlockPass] = useState('')
   const [unlockErr, setUnlockErr] = useState('')
@@ -267,7 +267,7 @@ export default function App() {
     )
   }
 
-  function openLockSheet(mode: 'set' | 'change' | 'bio' | 'off') {
+  function openLockSheet(mode: 'set' | 'change' | 'bio') {
     setLockSheet(mode)
     setPwOld('')
     setPw1('')
@@ -280,21 +280,20 @@ export default function App() {
     setLockBusy(true)
     try {
       if (lockSheet === 'set') {
-        if (pw1.length < 6) throw new Error('本地密码至少 6 位')
+        const strengthError = passwordStrengthError(pw1)
+        if (strengthError) throw new Error(strengthError)
         if (pw1 !== pw2) throw new Error('两次输入的密码不一致')
         await setLocalLock(pw1, bioSupported && bioOn)
         notify('本地密码已设置', '下次启动需解锁')
       } else if (lockSheet === 'change') {
-        if (pw1.length < 6) throw new Error('新密码至少 6 位')
+        const strengthError = passwordStrengthError(pw1)
+        if (strengthError) throw new Error(strengthError)
         if (pw1 !== pw2) throw new Error('两次输入的密码不一致')
         await changeLockPassword(pwOld, pw1)
         notify('本地密码已修改')
-      } else if (lockSheet === 'bio') {
+      } else {
         await setBiometricEnabled(pwOld, !lockStatus.biometric)
         notify(lockStatus.biometric ? '已关闭生物识别解锁' : '已启用生物识别解锁')
-      } else {
-        await removeLocalLock(pwOld)
-        notify('本地密码已移除')
       }
       setLockSheet(null)
       setLockStatus(await getLockStatus())
@@ -305,10 +304,10 @@ export default function App() {
     }
   }
 
-  async function enterWith(id: IdentityMaterial, lock?: { password: string; biometric: boolean }) {
+  async function enterWith(id: IdentityMaterial, lock: { password: string; biometric: boolean }) {
     await persistIdentity(id)
     // 建号即锁：封装种子后 SEED_KEY 移除，下次启动必须解锁
-    if (lock) await setLocalLock(lock.password, lock.biometric)
+    await setLocalLock(lock.password, lock.biometric)
     await bootstrap(id)
   }
 
@@ -331,7 +330,7 @@ export default function App() {
     }
   }
 
-  /** 创建/导入完成后进入本地密码设置步（可跳过） */
+  /** 创建/导入完成后进入本地密码设置步（必设，不可跳过） */
   function startLockStep(id: IdentityMaterial) {
     pendingIdentity.current = id
     setPw1('')
@@ -340,16 +339,15 @@ export default function App() {
     setOnboardStep('lock')
   }
 
-  async function enterAfterOnboard(withLock: boolean) {
+  async function enterAfterOnboard() {
     const id = pendingIdentity.current
     if (!id || lockBusy) return
-    if (withLock) {
-      if (pw1.length < 6) { notify('本地密码至少 6 位'); return }
-      if (pw1 !== pw2) { notify('两次输入的密码不一致'); return }
-    }
+    const strengthError = passwordStrengthError(pw1)
+    if (strengthError) { notify(strengthError); return }
+    if (pw1 !== pw2) { notify('两次输入的密码不一致'); return }
     setLockBusy(true)
     try {
-      await enterWith(id, withLock ? { password: pw1, biometric: bioSupported && bioOn } : undefined)
+      await enterWith(id, { password: pw1, biometric: bioSupported && bioOn })
     } catch (e) {
       notify('设置失败', (e as Error).message)
     } finally {
@@ -547,21 +545,19 @@ export default function App() {
           {onboardStep === 'lock' && (
             <>
               <Text style={styles.h2}>设置本地密码</Text>
-              <Text style={styles.lead}>用于打开 App 时快速解锁，只保存在这台设备上，不能替代助记词身份，换设备后需重新设置。可以跳过。</Text>
-              <TextInput style={styles.input} value={pw1} onChangeText={setPw1} placeholder="本地密码（至少 6 位）" placeholderTextColor="#8b97b5" secureTextEntry />
+              <Text style={styles.lead}>用于打开 App 时快速解锁，只保存在这台设备上，不能替代助记词身份，换设备后需重新设置。</Text>
+              <TextInput style={styles.input} value={pw1} onChangeText={setPw1} placeholder="本地密码（至少 8 位，含字母 / 数字 / 符号至少两类）" placeholderTextColor="#8b97b5" secureTextEntry />
+              {pw1 && passwordStrengthError(pw1) ? <Text style={styles.err}>{passwordStrengthError(pw1)}</Text> : null}
               <TextInput style={styles.input} value={pw2} onChangeText={setPw2} placeholder="确认密码" placeholderTextColor="#8b97b5" secureTextEntry />
               {bioSupported && (
                 <TouchableOpacity style={styles.btn} onPress={() => setBioOn(!bioOn)}>
                   <Text style={styles.btnText}>{bioOn ? '✓' : '○'} 同时启用面容 / 指纹解锁</Text>
                 </TouchableOpacity>
               )}
-              <TouchableOpacity style={styles.primary} disabled={lockBusy} onPress={() => void enterAfterOnboard(true)}>
+              <TouchableOpacity style={styles.primary} disabled={lockBusy} onPress={() => void enterAfterOnboard()}>
                 <Text style={styles.primaryText}>{lockBusy ? '处理中…' : '设置并进入 NexusChat'}</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.btn} disabled={lockBusy} onPress={() => void enterAfterOnboard(false)}>
-                <Text style={styles.btnText}>暂不设置，直接进入</Text>
-              </TouchableOpacity>
-              <Text style={styles.muted}>稍后可在「我的 → 本地密码锁」随时开启。忘记本地密码时可用助记词重新导入。</Text>
+              <Text style={styles.muted}>忘记本地密码时可用助记词重新导入；本地密码可在「我的 → 本地密码锁」中修改。</Text>
             </>
           )}
         </ScrollView>
@@ -682,9 +678,6 @@ export default function App() {
                       <Text style={styles.btnText}>{lockStatus.biometric ? '关闭面容 / 指纹解锁' : '启用面容 / 指纹解锁'}</Text>
                     </TouchableOpacity>
                   )}
-                  <TouchableOpacity style={styles.btn} onPress={() => openLockSheet('off')}>
-                    <Text style={styles.btnText}>移除本地密码</Text>
-                  </TouchableOpacity>
                 </>
               )}
 
@@ -819,8 +812,7 @@ export default function App() {
             <Text style={styles.h2}>
               {lockSheet === 'set' ? '设置本地密码'
                 : lockSheet === 'change' ? '修改本地密码'
-                : lockSheet === 'bio' ? (lockStatus.biometric ? '关闭面容 / 指纹解锁' : '启用面容 / 指纹解锁')
-                : '移除本地密码'}
+                : (lockStatus.biometric ? '关闭面容 / 指纹解锁' : '启用面容 / 指纹解锁')}
             </Text>
             <Text style={styles.muted}>本地密码只保存在这台设备上，不上传、不可恢复。</Text>
             {lockSheet !== 'set' && (
@@ -828,7 +820,8 @@ export default function App() {
             )}
             {(lockSheet === 'set' || lockSheet === 'change') && (
               <>
-                <TextInput style={styles.input} value={pw1} onChangeText={setPw1} placeholder="新密码（至少 6 位）" placeholderTextColor="#8b97b5" secureTextEntry />
+                <TextInput style={styles.input} value={pw1} onChangeText={setPw1} placeholder="新密码（至少 8 位，含字母 / 数字 / 符号至少两类）" placeholderTextColor="#8b97b5" secureTextEntry />
+                {pw1 && passwordStrengthError(pw1) ? <Text style={styles.err}>{passwordStrengthError(pw1)}</Text> : null}
                 <TextInput style={styles.input} value={pw2} onChangeText={setPw2} placeholder="确认新密码" placeholderTextColor="#8b97b5" secureTextEntry />
               </>
             )}
@@ -838,7 +831,6 @@ export default function App() {
               </TouchableOpacity>
             )}
             {lockSheet === 'bio' && <Text style={styles.muted}>开启后可用面容 / 指纹代替输入密码；关闭会清除本机生物凭据。</Text>}
-            {lockSheet === 'off' && <Text style={styles.muted}>移除后启动不再需要解锁，生物识别凭据会一并清除。</Text>}
             <TouchableOpacity style={styles.primary} disabled={lockBusy} onPress={() => void submitLockForm()}>
               <Text style={styles.primaryText}>{lockBusy ? '处理中…' : '确认'}</Text>
             </TouchableOpacity>

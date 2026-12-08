@@ -8,7 +8,7 @@ import { RelayTransport, type RelaySocket, type RelaySocketFactory } from './rel
 import { burnMessages, listContacts, listMessages, putContact, putMessage, resetVaultForTest } from './vault'
 import type { Envelope, PlainMessage } from './types'
 import {
-  changeLockPassword, getLockStatus, removeLocalLock, setBiometricEnabled, setLocalLock,
+  changeLockPassword, getLockStatus, passwordStrengthError, removeLocalLock, setBiometricEnabled, setLocalLock,
   unlockWithBiometric, unlockWithPassword,
 } from './applock'
 import { setBiometricStore } from './platform'
@@ -264,6 +264,23 @@ describe('本地密码锁', () => {
     await removeLocalLock('new-pass-1')
     expect(await getLockStatus()).toMatchObject({ locked: false })
     expect((await loadPersistedIdentity())?.did).toBe(identity.did)
+    await clearPersistedIdentity()
+  }, 30000)
+
+  it('弱密码被拒：过短、单一字符类、常见弱密码、连续序列', async () => {
+    expect(passwordStrengthError('Ab1')).toBe('本地密码至少 8 位')
+    expect(passwordStrengthError('12345678')).toBe('需包含字母、数字、符号中的至少两类')
+    expect(passwordStrengthError('aaaaaaaa')).toBe('需包含字母、数字、符号中的至少两类')
+    expect(passwordStrengthError('password')).toBe('需包含字母、数字、符号中的至少两类')
+    expect(passwordStrengthError('passw0rd')).toBe('这个密码太常见，容易被猜到，请换一个')
+    expect(passwordStrengthError('89:;<=>?')).toBe('不能是连续或键盘顺序的字符')
+    expect(passwordStrengthError('Tr0ub4dor&3x')).toBeNull()
+    await clearPersistedIdentity()
+    const identity = createIdentity()
+    await persistIdentity(identity)
+    await expect(setLocalLock('passw0rd', false)).rejects.toThrow('这个密码太常见，容易被猜到，请换一个')
+    await expect(changeLockPassword('whatever-1', '12345678')).rejects.toThrow()
+    expect(await getLockStatus()).toMatchObject({ locked: false })
     await clearPersistedIdentity()
   }, 30000)
 })
