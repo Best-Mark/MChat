@@ -20,6 +20,8 @@
     "ios": "npm run ios -w @nexuschat/mobile",
     "android": "npm run android -w @nexuschat/mobile",
     "mobile:start": "npm run start -w @nexuschat/mobile",
+    "apk": "node scripts/build-apk.mjs",
+    "aab": "node scripts/build-apk.mjs --aab",
     "preview": "npm run preview -w @nexuschat/web"
   },
   "devDependencies": {

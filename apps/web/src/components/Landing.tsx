@@ -1,4 +1,7 @@
 const REPO = 'https://github.com/Best-Mark/MChat'
+// 安装包发布后把地址填进来，下载区会自动从「即将开放」变成真实下载按钮（打包见 docs/03-打包与分发.md）
+const APK_URL = '' // 例：'https://你的域名/downloads/NexusChat-v1.0.0(1)-android.apk'
+const IOS_URL = '' // App Store 上架后填写
 
 /**
  * 项目主页：介绍的是初衷与底线，不是卖点。
@@ -119,10 +122,21 @@ export function Landing({ onEnter }: { onEnter: () => void }) {
           </div>
           <div className="landing-download-row">
             <div>
-              <div className="title-line">iOS / Android</div>
-              <div className="sub-line">原生客户端开发中，即将开放下载</div>
+              <div className="title-line">Android</div>
+              <div className="sub-line">{APK_URL ? '下载 APK 直接安装（需允许安装未知来源）' : '原生客户端开发中，即将开放下载'}</div>
             </div>
-            <span className="chip warn">即将开放</span>
+            {APK_URL
+              ? <a className="btn slim primary" href={APK_URL} target="_blank" rel="noreferrer">下载 APK</a>
+              : <span className="chip warn">即将开放</span>}
+          </div>
+          <div className="landing-download-row">
+            <div>
+              <div className="title-line">iOS</div>
+              <div className="sub-line">{IOS_URL ? '前往 App Store 下载' : 'TestFlight / App Store 筹备中'}</div>
+            </div>
+            {IOS_URL
+              ? <a className="btn slim primary" href={IOS_URL} target="_blank" rel="noreferrer">前往下载</a>
+              : <span className="chip warn">即将开放</span>}
           </div>
           <div className="landing-download-row">
             <div>
