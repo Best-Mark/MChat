@@ -1,0 +1,35 @@
+{
+  "name": "@nexuschat/core",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "NexusChat 跨平台核心：身份、加密、消息、备份与传输抽象",
+  "main": "index.ts",
+  "react-native": "index.ts",
+  "types": "index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./backup": "./src/backup.ts",
+    "./crypto": "./src/crypto.ts",
+    "./identity": "./src/identity.ts",
+    "./messaging": "./src/messaging.ts",
+    "./platform": "./src/platform.ts",
+    "./relay-transport": "./src/relay-transport.ts",
+    "./transport": "./src/transport.ts",
+    "./types": "./src/types.ts",
+    "./vault": "./src/vault.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@noble/curves": "^1.9.0",
+    "@noble/hashes": "^1.8.0",
+    "bip39": "^3.1.2",
+    "buffer": "^6.0.3"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
+  }
+}

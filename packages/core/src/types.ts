@@ -1,0 +1,68 @@
+export type PlainMessage = {
+  kind: 'text' | 'media'
+  from: string
+  to: string
+  text?: string
+  media?: { cid: string; name: string; size: number; keyB64: string }
+  ts: number
+}
+
+export type Envelope = {
+  v: 1
+  to: string
+  from: string
+  fromX: string
+  nonce: string
+  ciphertext: string
+  ts: number
+  kind: PlainMessage['kind']
+  /** 发送方 Ed25519 签名，覆盖除 sig 外的所有字段 */
+  sig: string
+}
+
+export type StoredMessage = {
+  id: string
+  chatDid: string
+  direction: 'in' | 'out'
+  senderDid: string
+  envelope: Envelope
+  ts: number
+  status: 'sent' | 'delivered' | 'queued'
+  mediaCid?: string
+}
+
+export type Contact = {
+  did: string
+  alias: string
+  edPub: string
+  xPub: string
+  createdAt: number
+}
+
+export type BackupRecord = {
+  id: string
+  chat_did: string
+  sender_did: string
+  envelope: string
+  ts: number
+  media_cid: string | null
+}
+
+export type BackupHeader = {
+  v: 1
+  owner_did: string
+  key_fingerprint: string
+  nonce: string
+  ts: number
+  count: number
+  algorithm: string
+}
+
+export type BackupFile = {
+  header: BackupHeader
+  ciphertext: string
+  signature: string
+  payload: 'nexuschat-backup'
+}
+
+export type TransferMode = 'lan' | 'bt'

@@ -1,0 +1,144 @@
+import { generateMnemonic, mnemonicToSeedSync, validateMnemonic } from 'bip39'
+import { ed25519, x25519 } from '@noble/curves/ed25519'
+import { derive, fingerprint, fromHex, toHex } from './crypto'
+import { getSecureStore } from './platform'
+import type { Contact } from './types'
+
+export type IdentityMaterial = {
+  mnemonic: string
+  seed: Uint8Array
+  did: string
+  shortDid: string
+  edPriv: Uint8Array
+  edPub: Uint8Array
+  edPubHex: string
+  xPriv: Uint8Array
+  xPub: Uint8Array
+  xPubHex: string
+  vaultKey: Uint8Array
+  backupKey: Uint8Array
+}
+
+const SEED_KEY = 'nexuschat.identity.seed.v1'
+
+export function didFromPubs(edPub: Uint8Array, xPub: Uint8Array): string {
+  return `did:key:0x${toHex(edPub)}.${toHex(xPub)}`
+}
+
+export function shortDid(did: string): string {
+  const hex = did.replace(/^did:key:0x/, '').split('.')[0] ?? did
+  if (hex.length <= 14) return did
+  return `did:key:0x${hex.slice(0, 6)}…${hex.slice(-4)}`
+}
+
+export function parseDid(did: string): { edPub: Uint8Array; xPub: Uint8Array } {
+  const m = /^did:key:0x([0-9a-fA-F]{64})\.([0-9a-fA-F]{64})$/.exec(did.trim())
+  if (!m) throw new Error('DID 格式不正确')
+  return { edPub: fromHex(m[1]), xPub: fromHex(m[2]) }
+}
+
+export function identityFromMnemonic(mnemonic: string): IdentityMaterial {
+  const words = mnemonic.trim().replace(/\s+/g, ' ')
+  if (!validateMnemonic(words)) throw new Error('助记词无效，请检查顺序与拼写')
+  const seed = mnemonicToSeedSync(words)
+  const edPriv = derive(seed, 'NEXUS/ed25519/v1')
+  const xPriv = derive(seed, 'NEXUS/x25519/v1')
+  const edPub = ed25519.getPublicKey(edPriv)
+  const xPub = x25519.getPublicKey(xPriv)
+  const did = didFromPubs(edPub, xPub)
+  return {
+    mnemonic: words,
+    seed,
+    did,
+    shortDid: shortDid(did),
+    edPriv,
+    edPub,
+    edPubHex: toHex(edPub),
+    xPriv,
+    xPub,
+    xPubHex: toHex(xPub),
+    vaultKey: derive(seed, 'NEXUS/vault/v1'),
+    backupKey: derive(seed, 'NEXUS/backup/v1'),
+  }
+}
+
+export function createIdentity(strength: 128 | 256 = 128): IdentityMaterial {
+  return identityFromMnemonic(generateMnemonic(strength))
+}
+
+/** 二维码只包含公钥信息，绝不包含助记词或私钥 */
+export function identityQrPayload(identity: IdentityMaterial, alias: string): string {
+  return JSON.stringify({
+    app: 'nexuschat',
+    v: 1,
+    did: identity.did,
+    edPub: toHex(identity.edPub),
+    xPub: toHex(identity.xPub),
+    alias,
+  })
+}
+
+export function contactFromQr(payload: string): Contact {
+  const data = JSON.parse(payload) as Record<string, unknown>
+  if (data.app !== 'nexuschat' || typeof data.did !== 'string') throw new Error('这不是 NexusChat 联系人二维码')
+  const { edPub, xPub } = parseDid(data.did)
+  if (toHex(edPub) !== data.edPub || toHex(xPub) !== data.xPub) throw new Error('二维码中的公钥与 DID 不一致')
+  return {
+    did: data.did,
+    alias: typeof data.alias === 'string' && data.alias ? data.alias : shortDid(data.did),
+    edPub: toHex(edPub),
+    xPub: toHex(xPub),
+    createdAt: Date.now(),
+  }
+}
+
+export function contactFromDid(did: string, alias?: string): Contact {
+  const { edPub, xPub } = parseDid(did)
+  return { did, alias: alias || shortDid(did), edPub: toHex(edPub), xPub: toHex(xPub), createdAt: Date.now() }
+}
+
+export function identityFingerprint(identity: IdentityMaterial): string {
+  return fingerprint(identity.edPub)
+}
+
+/** 默认使用 Web localStorage 演示；移动端由 setSecureStore 注入 Keychain/Keystore */
+export async function persistIdentity(identity: IdentityMaterial): Promise<void> {
+  await getSecureStore().setItem(SEED_KEY, toHex(identity.seed))
+}
+
+export async function clearPersistedIdentity(): Promise<void> {
+  await getSecureStore().removeItem(SEED_KEY)
+}
+
+export async function loadPersistedIdentity(): Promise<IdentityMaterial | null> {
+  const raw = await getSecureStore().getItem(SEED_KEY)
+  if (!raw) return null
+  try {
+    // 由种子重建身份：不保存助记词，仅演示"安全区中存在密钥即自动登录"
+    return identityFromSeed(fromHex(raw))
+  } catch {
+    return null
+  }
+}
+
+export function identityFromSeed(seed: Uint8Array): IdentityMaterial {
+  const edPriv = derive(seed, 'NEXUS/ed25519/v1')
+  const xPriv = derive(seed, 'NEXUS/x25519/v1')
+  const edPub = ed25519.getPublicKey(edPriv)
+  const xPub = x25519.getPublicKey(xPriv)
+  const did = didFromPubs(edPub, xPub)
+  return {
+    mnemonic: '',
+    seed,
+    did,
+    shortDid: shortDid(did),
+    edPriv,
+    edPub,
+    edPubHex: toHex(edPub),
+    xPriv,
+    xPub,
+    xPubHex: toHex(xPub),
+    vaultKey: derive(seed, 'NEXUS/vault/v1'),
+    backupKey: derive(seed, 'NEXUS/backup/v1'),
+  }
+}

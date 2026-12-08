@@ -1,0 +1,513 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  ActivityIndicator, Alert, Modal, SafeAreaView, ScrollView, StatusBar, StyleSheet,
+  Text, TextInput, TouchableOpacity, View,
+} from 'react-native'
+import DocumentPicker from 'react-native-document-picker'
+import RNFS from 'react-native-fs'
+import { QrView } from './QrView'
+import {
+  burnMessages, clearPersistedIdentity, contactFromDid, contactFromQr, createBackup,
+  createIdentity, fromB64, identityFingerprint, identityFromMnemonic, identityQrPayload,
+  importBackup, listContacts, listMessages, loadPersistedIdentity, makeId, openMessage,
+  persistIdentity, putContact, putMessage, recordToStored, RelayTransport, sealMessage,
+  toB64, toStored,
+  type Contact, type IdentityMaterial, type Peer, type PlainMessage,
+  type StoredMessage, type Transport,
+} from '@nexuschat/core'
+import { RELAY_URLS } from './config'
+import { initPlatform } from './platform'
+
+type Screen = 'chats' | 'contacts' | 'backup' | 'transfer' | 'me'
+type OnboardStep = 'welcome' | 'create' | 'import'
+
+const timeOf = (ts: number) => new Date(ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+
+export default function App() {
+  const [ready, setReady] = useState(false)
+  const [identity, setIdentity] = useState<IdentityMaterial | null>(null)
+  const [onboardStep, setOnboardStep] = useState<OnboardStep>('welcome')
+  const [mnemonic, setMnemonic] = useState('')
+  const [importText, setImportText] = useState('')
+  const [confirmed, setConfirmed] = useState(false)
+  const [screen, setScreen] = useState<Screen>('chats')
+  const [contacts, setContacts] = useState<Contact[]>([])
+  const [messages, setMessages] = useState<StoredMessage[]>([])
+  const [plain, setPlain] = useState<Record<string, string>>({})
+  const [activeChat, setActiveChat] = useState<Contact | null>(null)
+  const [draft, setDraft] = useState('')
+  const [peers, setPeers] = useState<Peer[]>([])
+  const [qrOpen, setQrOpen] = useState(false)
+  const [addOpen, setAddOpen] = useState(false)
+  const [didInput, setDidInput] = useState('')
+  const [aliasInput, setAliasInput] = useState('')
+  const [target, setTarget] = useState('')
+  const [progress, setProgress] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [log, setLog] = useState<string[]>([])
+
+  const transport = useRef<Transport | null>(null)
+  const identityRef = useRef<IdentityMaterial | null>(null)
+  const contactsRef = useRef<Contact[]>([])
+
+  const notify = useCallback((title: string, message?: string) => Alert.alert(title, message), [])
+
+  const refreshPlain = useCallback(async (ms: StoredMessage[], me: IdentityMaterial, cs: Contact[]) => {
+    const map: Record<string, string> = {}
+    for (const m of ms) {
+      try {
+        const contact = cs.find((c) => c.did === m.chatDid)
+        const peerX = m.direction === 'out' ? contact?.xPub : m.envelope.fromX
+        if (!peerX) throw new Error('no peer key')
+        const body = await openMessage(m.envelope, me, peerX, contact?.edPub)
+        map[m.id] = body.kind === 'media' ? `[媒体] ${body.media?.name ?? '附件'}` : (body.text ?? '')
+      } catch {
+        map[m.id] = '[无法解密 · 密钥不可用]'
+      }
+    }
+    setPlain(map)
+  }, [])
+
+  const reload = useCallback(async (me: IdentityMaterial) => {
+    let cs: Contact[] = []
+    let ms: StoredMessage[] = []
+    try {
+      cs = await listContacts(me.vaultKey)
+      ms = await listMessages(me.vaultKey)
+    } catch {
+      cs = []
+      ms = []
+    }
+    contactsRef.current = cs
+    setContacts(cs)
+    setMessages(ms)
+    await refreshPlain(ms, me, cs)
+  }, [refreshPlain])
+
+  const addLog = useCallback((line: string) => setLog((prev) => [`${timeOf(Date.now())} ${line}`, ...prev].slice(0, 8)), [])
+
+  const bootstrap = useCallback(async (me: IdentityMaterial) => {
+    identityRef.current = me
+    setIdentity(me)
+    await reload(me)
+    if (!transport.current) {
+      const t = new RelayTransport(me.did, `NexusChat-${me.shortDid.slice(-6)}`, RELAY_URLS)
+      transport.current = t
+      t.onPeers((list) => setPeers(list))
+      t.onEnvelope(async (env) => {
+        const self = identityRef.current
+        if (!self || env.to !== self.did) return
+        const from = contactsRef.current.find((c) => c.did === env.from)
+        if (!from) return
+        try {
+          const body = await openMessage(env, self, from.xPub, from.edPub)
+          const stored = toStored(env, 'in', body.media?.cid)
+          await putMessage(stored, self.vaultKey)
+          setMessages((prev) => [...prev, stored])
+          setPlain((prev) => ({ ...prev, [stored.id]: body.text ?? '' }))
+          notify('收到新消息', `${from.alias}：${body.text ?? '[媒体]'}`)
+        } catch {
+          notify('无法解密', '收到一条不属于当前身份的消息')
+        }
+      })
+      t.onFile(async (file) => {
+        const self = identityRef.current
+        if (!self) return
+        if (file.to !== self.did) {
+          notify('安全警告', '身份不匹配，接收被拒绝')
+          addLog('拒绝接收：身份不匹配')
+          return
+        }
+        const result = await importBackup(file.bytes, self)
+        if (!result.ok) {
+          notify('导入失败', result.message)
+          addLog(`导入失败：${result.code}`)
+          return
+        }
+        for (const record of result.records) await putMessage(recordToStored(record, self.did), self.vaultKey)
+        await reload(self)
+        notify('导入完成', `${result.records.length} 条消息`)
+      })
+      t.start()
+    }
+    setReady(true)
+  }, [addLog, notify, reload])
+
+  useEffect(() => {
+    let alive = true
+    void (async () => {
+      await initPlatform()
+      const restored = await loadPersistedIdentity()
+      if (!alive) return
+      if (restored) await bootstrap(restored)
+      else setReady(true)
+    })()
+    return () => {
+      alive = false
+      transport.current?.stop()
+      transport.current = null
+    }
+  }, [bootstrap])
+
+  async function enterWith(id: IdentityMaterial) {
+    await persistIdentity(id)
+    await bootstrap(id)
+  }
+
+  function generateIdentity() {
+    const id = createIdentity(128)
+    setMnemonic(id.mnemonic)
+    setConfirmed(false)
+    setOnboardStep('create')
+  }
+
+  async function restoreIdentity() {
+    try {
+      await enterWith(identityFromMnemonic(importText))
+    } catch (e) {
+      notify('助记词无效', (e as Error).message)
+    }
+  }
+
+  async function sendText() {
+    if (!identity || !activeChat || !draft.trim()) return
+    setBusy(true)
+    try {
+      const body: PlainMessage = { kind: 'text', from: identity.did, to: activeChat.did, text: draft.trim(), ts: Date.now() }
+      const env = await sealMessage(body, identity, activeChat.xPub)
+      const stored = toStored(env, 'out')
+      await putMessage(stored, identity.vaultKey)
+      transport.current?.sendEnvelope(env)
+      setMessages((prev) => [...prev, stored])
+      setPlain((prev) => ({ ...prev, [stored.id]: body.text! }))
+      setDraft('')
+    } catch (e) {
+      notify('发送失败', (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function addContact() {
+    if (!identity) return
+    try {
+      const contact = didInput.trim().startsWith('{') ? contactFromQr(didInput.trim()) : contactFromDid(didInput.trim(), aliasInput || undefined)
+      if (contact.did === identity.did) throw new Error('不能添加自己为联系人')
+      await putContact(contact, identity.vaultKey)
+      await reload(identity)
+      setAddOpen(false)
+      setDidInput('')
+      setAliasInput('')
+      notify('已添加联系人', contact.alias)
+    } catch (e) {
+      notify('添加失败', (e as Error).message)
+    }
+  }
+
+  async function exportBackup() {
+    if (!identity) return
+    try {
+      const { bytes, filename } = await createBackup(messages, identity)
+      const path = `${RNFS.DocumentDirectoryPath}/${filename}`
+      await RNFS.writeFile(path, toB64(bytes), 'base64')
+      notify('导出完成', `备份已保存到 ${path}`)
+    } catch (e) {
+      notify('导出失败', (e as Error).message)
+    }
+  }
+
+  async function importBackupFile() {
+    if (!identity) return
+    try {
+      const picked = await DocumentPicker.pickSingle({ type: [DocumentPicker.types.allFiles] })
+      const base64 = await RNFS.readFile(picked.uri, 'base64')
+      const result = await importBackup(fromB64(base64), identity)
+      if (!result.ok) {
+        notify('导入失败', result.message)
+        return
+      }
+      for (const record of result.records) await putMessage(recordToStored(record, identity.did), identity.vaultKey)
+      await reload(identity)
+      notify('导入完成', `${result.records.length} 条消息`)
+    } catch (e) {
+      if (!DocumentPicker.isCancel(e as Error)) notify('导入失败', (e as Error).message)
+    }
+  }
+
+  async function sendBackup() {
+    if (!identity || !target || busy) return
+    setBusy(true)
+    setProgress(0)
+    const id = makeId()
+    addLog('开始传输加密备份')
+    try {
+      const { bytes } = await createBackup(messages, identity)
+      await transport.current?.sendFile(target, bytes, 'nexuschat-backup.json.enc', 'lan', (r) => setProgress(r), id)
+      addLog('传输完成，接收端已自动校验')
+      notify('发送完成', '接收端正在执行导入校验')
+    } catch (e) {
+      notify('传输失败', (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function logout() {
+    Alert.alert(
+      '退出登录',
+      '警告：退出将永久销毁本机所有聊天记录，且无法恢复！',
+      [
+        { text: '取消', style: 'cancel' },
+        {
+          text: '确认退出并销毁',
+          style: 'destructive',
+          onPress: () => void (async () => {
+            await burnMessages()
+            await clearPersistedIdentity()
+            transport.current?.stop()
+            transport.current = null
+            identityRef.current = null
+            contactsRef.current = []
+            setIdentity(null)
+            setMessages([])
+            setPlain({})
+            setActiveChat(null)
+            setScreen('chats')
+            setOnboardStep('welcome')
+            setReady(true)
+          })(),
+        },
+      ],
+    )
+  }
+
+  if (!ready) {
+    return <SafeAreaView style={styles.center}><ActivityIndicator size="large" color="#5eead4" /><Text style={styles.muted}>正在解锁本地身份…</Text></SafeAreaView>
+  }
+
+  if (!identity) {
+    return (
+      <SafeAreaView style={styles.safe}>
+        <ScrollView contentContainerStyle={styles.content}>
+          {onboardStep === 'welcome' && (
+            <>
+              <Text style={styles.h1}>NexusChat</Text>
+              <Text style={styles.lead}>没有账号，没有云端，没有历史同步。助记词就是身份，聊天记录只属于这台设备。</Text>
+              <TouchableOpacity style={styles.primary} onPress={generateIdentity}><Text style={styles.primaryText}>创建全新身份</Text></TouchableOpacity>
+              <TouchableOpacity style={styles.btn} onPress={() => setOnboardStep('import')}><Text style={styles.btnText}>导入助记词恢复身份</Text></TouchableOpacity>
+            </>
+          )}
+          {onboardStep === 'create' && (
+            <>
+              <Text style={styles.h2}>你的身份助记词</Text>
+              <Text style={styles.lead}>按顺序抄写全部 12 个单词。任何人拿到它都能冒充你。</Text>
+              <View style={styles.card}>
+                {mnemonic.split(' ').map((w, i) => <Text key={i} style={styles.word}>{i + 1}. {w}</Text>)}
+              </View>
+              <TouchableOpacity style={styles.btn} onPress={() => setConfirmed(!confirmed)}>
+                <Text style={styles.btnText}>{confirmed ? '✓ 我已安全保存助记词' : '○ 我已安全保存助记词'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.primary} disabled={!confirmed} onPress={() => void enterWith(identityFromMnemonic(mnemonic))}>
+                <Text style={styles.primaryText}>进入 NexusChat</Text>
+              </TouchableOpacity>
+            </>
+          )}
+          {onboardStep === 'import' && (
+            <>
+              <Text style={styles.h2}>导入助记词</Text>
+              <Text style={styles.lead}>恢复身份不会恢复任何聊天记录。</Text>
+              <TextInput style={styles.input} multiline value={importText} onChangeText={setImportText} placeholder="输入 12 或 24 个单词" placeholderTextColor="#8b97b5" />
+              <TouchableOpacity style={styles.primary} onPress={() => void restoreIdentity()}><Text style={styles.primaryText}>恢复身份并进入</Text></TouchableOpacity>
+            </>
+          )}
+        </ScrollView>
+      </SafeAreaView>
+    )
+  }
+
+  const lastByChat = new Map<string, StoredMessage>()
+  for (const m of messages) {
+    const prev = lastByChat.get(m.chatDid)
+    if (!prev || prev.ts <= m.ts) lastByChat.set(m.chatDid, m)
+  }
+
+  return (
+    <SafeAreaView style={styles.safe}>
+      <StatusBar barStyle="light-content" backgroundColor="#070b18" />
+      <View style={styles.header}>
+        <Text style={styles.brand}>NexusChat</Text>
+        <Text style={styles.muted}>{identity.shortDid}</Text>
+        <TouchableOpacity onPress={() => setQrOpen(true)}><Text style={styles.link}>我的二维码</Text></TouchableOpacity>
+      </View>
+
+      {activeChat ? (
+        <>
+          <View style={styles.header}>
+            <TouchableOpacity onPress={() => setActiveChat(null)}><Text style={styles.link}>‹ 返回</Text></TouchableOpacity>
+            <Text style={styles.h2}>{activeChat.alias}</Text>
+          </View>
+          <ScrollView style={styles.flex} contentContainerStyle={styles.chat}>
+            {messages.filter((m) => m.chatDid === activeChat.did).map((m) => (
+              <View key={m.id} style={[styles.bubble, m.direction === 'out' ? styles.bubbleOut : styles.bubbleIn]}>
+                <Text style={styles.msgText}>{plain[m.id] ?? '…'}</Text>
+                <Text style={styles.tiny}>{timeOf(m.ts)} · 端到端密文</Text>
+              </View>
+            ))}
+          </ScrollView>
+          <View style={styles.composer}>
+            <TextInput style={styles.input} value={draft} onChangeText={setDraft} placeholder="输入加密消息…" placeholderTextColor="#8b97b5" />
+            <TouchableOpacity style={styles.primarySmall} disabled={busy} onPress={() => void sendText()}><Text style={styles.primaryText}>发送</Text></TouchableOpacity>
+          </View>
+        </>
+      ) : (
+        <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
+          {screen === 'chats' && (
+            <>
+              <Text style={styles.section}>最近会话</Text>
+              {contacts.length === 0 && <Text style={styles.muted}>还没有联系人，去「联系人」添加公钥。</Text>}
+              {contacts.map((c) => {
+                const last = lastByChat.get(c.did)
+                return (
+                  <TouchableOpacity key={c.did} style={styles.card} onPress={() => setActiveChat(c)}>
+                    <Text style={styles.title}>{c.alias}</Text>
+                    <Text style={styles.muted}>{last ? plain[last.id] ?? '…' : '开始一段加密对话'}</Text>
+                  </TouchableOpacity>
+                )
+              })}
+            </>
+          )}
+          {screen === 'contacts' && (
+            <>
+              <Text style={styles.section}>附近设备 · {peers.length}</Text>
+              {peers.map((p) => (
+                <TouchableOpacity key={p.did} style={styles.card} onPress={() => { setDidInput(p.did); setAliasInput(p.name) }}>
+                  <Text style={styles.title}>{p.name}</Text>
+                  <Text style={styles.muted}>{p.did.slice(0, 26)}…</Text>
+                </TouchableOpacity>
+              ))}
+              <Text style={styles.section}>联系人 · {contacts.length}</Text>
+              {contacts.map((c) => <View key={c.did} style={styles.card}><Text style={styles.title}>{c.alias}</Text><Text style={styles.muted}>{c.did.slice(0, 26)}…</Text></View>)}
+              <TouchableOpacity style={styles.btn} onPress={() => setAddOpen(true)}><Text style={styles.btnText}>＋ 通过公钥 / 二维码添加</Text></TouchableOpacity>
+            </>
+          )}
+          {screen === 'backup' && (
+            <>
+              <Text style={styles.section}>本机数据</Text>
+              <View style={styles.card}>
+                <Text style={styles.title}>{messages.length} 条密文消息 · {contacts.length} 位联系人</Text>
+                <Text style={styles.muted}>指纹 {identityFingerprint(identity).slice(0, 12)}</Text>
+              </View>
+              <Text style={styles.muted}>备份仅含密文消息，使用你的备份密钥加密并签名；其他身份导入会被拒绝。</Text>
+              <TouchableOpacity style={styles.primary} onPress={() => void exportBackup()}><Text style={styles.primaryText}>导出备份文件</Text></TouchableOpacity>
+              <TouchableOpacity style={styles.btn} onPress={() => void importBackupFile()}><Text style={styles.btnText}>从文件导入备份</Text></TouchableOpacity>
+            </>
+          )}
+          {screen === 'transfer' && (
+            <>
+              <Text style={styles.section}>选择接收设备</Text>
+              {peers.map((p) => (
+                <TouchableOpacity key={p.did} style={[styles.card, target === p.did && styles.cardSelected]} onPress={() => setTarget(p.did)}>
+                  <Text style={styles.title}>{p.name} {target === p.did ? '✓' : ''}</Text>
+                  <Text style={styles.muted}>{p.did.slice(0, 26)}…</Text>
+                </TouchableOpacity>
+              ))}
+              <TouchableOpacity style={styles.primary} disabled={!target || busy} onPress={() => void sendBackup()}><Text style={styles.primaryText}>发送加密备份</Text></TouchableOpacity>
+              <Text style={styles.muted}>传输进度 {Math.round(progress * 100)}%</Text>
+              <View style={styles.progress}><View style={[styles.progressFill, { width: `${progress * 100}%` }]} /></View>
+              {log.map((line, i) => <Text key={i} style={styles.tiny}>{line}</Text>)}
+            </>
+          )}
+          {screen === 'me' && (
+            <>
+              <View style={styles.card}>
+                <Text style={styles.title}>身份 · 密钥即账号</Text>
+                <Text style={styles.mono}>{identity.did}</Text>
+                <Text style={styles.muted}>在线设备 {peers.length} 台</Text>
+              </View>
+              {identity.mnemonic ? (
+                <View style={styles.card}>
+                  <Text style={styles.title}>助记词</Text>
+                  {identity.mnemonic.split(' ').map((w, i) => <Text key={i} style={styles.word}>{w}</Text>)}
+                </View>
+              ) : null}
+              <TouchableOpacity style={styles.danger} onPress={logout}><Text style={styles.primaryText}>退出登录 · 销毁本机聊天记录</Text></TouchableOpacity>
+            </>
+          )}
+        </ScrollView>
+      )}
+
+      <View style={styles.tabs}>
+        {([['chats', '会话'], ['contacts', '联系人'], ['backup', '备份'], ['transfer', '传输'], ['me', '我的']] as [Screen, string][]).map(([id, label]) => (
+          <TouchableOpacity key={id} style={styles.tab} onPress={() => { setActiveChat(null); setScreen(id) }}>
+            <Text style={[styles.tabText, screen === id && !activeChat ? styles.tabActive : null]}>{label}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      <Modal visible={qrOpen} transparent animationType="slide" onRequestClose={() => setQrOpen(false)}>
+        <View style={styles.modalMask}>
+          <View style={styles.modal}>
+            <Text style={styles.h2}>我的公钥名片</Text>
+            <QrView value={identityQrPayload(identity, identity.shortDid)} size={200} />
+            <Text style={styles.mono}>{identity.did}</Text>
+            <TouchableOpacity style={styles.btn} onPress={() => setQrOpen(false)}><Text style={styles.btnText}>关闭</Text></TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={addOpen} transparent animationType="slide" onRequestClose={() => setAddOpen(false)}>
+        <View style={styles.modalMask}>
+          <View style={styles.modal}>
+            <Text style={styles.h2}>添加联系人</Text>
+            <TextInput style={styles.input} value={didInput} onChangeText={setDidInput} placeholder="完整 DID 或二维码文本" placeholderTextColor="#8b97b5" multiline />
+            <TextInput style={styles.input} value={aliasInput} onChangeText={setAliasInput} placeholder="备注名称" placeholderTextColor="#8b97b5" />
+            <TouchableOpacity style={styles.primary} onPress={() => void addContact()}><Text style={styles.primaryText}>添加</Text></TouchableOpacity>
+            <TouchableOpacity style={styles.btn} onPress={() => setAddOpen(false)}><Text style={styles.btnText}>取消</Text></TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+    </SafeAreaView>
+  )
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1, backgroundColor: '#070b18' },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#070b18' },
+  flex: { flex: 1 },
+  content: { padding: 18, paddingBottom: 40 },
+  h1: { fontSize: 34, fontWeight: '800', color: '#e9eefc', marginTop: 28, marginBottom: 12 },
+  h2: { fontSize: 20, fontWeight: '700', color: '#e9eefc', marginBottom: 12 },
+  lead: { color: '#8b97b5', lineHeight: 22, marginBottom: 24 },
+  section: { color: '#8b97b5', fontSize: 12, letterSpacing: 1, marginTop: 18, marginBottom: 10 },
+  title: { color: '#e9eefc', fontWeight: '700', marginBottom: 6 },
+  muted: { color: '#8b97b5', fontSize: 13, lineHeight: 20 },
+  tiny: { color: '#8b97b5', fontSize: 11, marginTop: 4 },
+  link: { color: '#5eead4', fontSize: 13 },
+  mono: { color: '#8b97b5', fontFamily: 'monospace', fontSize: 11, lineHeight: 18, marginVertical: 8 },
+  card: { backgroundColor: 'rgba(255,255,255,0.05)', borderColor: 'rgba(255,255,255,0.09)', borderWidth: 1, borderRadius: 16, padding: 14, marginBottom: 10 },
+  cardSelected: { borderColor: '#5eead4' },
+  word: { color: '#e9eefc', backgroundColor: 'rgba(0,0,0,0.3)', padding: 8, marginBottom: 4, borderRadius: 8, overflow: 'hidden' },
+  input: { borderColor: 'rgba(255,255,255,0.12)', borderWidth: 1, backgroundColor: 'rgba(0,0,0,0.3)', borderRadius: 12, padding: 12, color: '#e9eefc', minHeight: 44, marginBottom: 12 },
+  primary: { backgroundColor: '#5eead4', borderRadius: 12, padding: 14, alignItems: 'center', marginBottom: 10 },
+  primarySmall: { backgroundColor: '#5eead4', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10 },
+  primaryText: { color: '#052018', fontWeight: '700' },
+  btn: { borderColor: 'rgba(255,255,255,0.15)', borderWidth: 1, borderRadius: 12, padding: 14, alignItems: 'center', marginBottom: 10 },
+  btnText: { color: '#e9eefc', fontWeight: '600' },
+  danger: { backgroundColor: 'rgba(251,113,133,0.12)', borderColor: 'rgba(251,113,133,0.4)', borderWidth: 1, borderRadius: 12, padding: 14, alignItems: 'center', marginTop: 16 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, borderBottomColor: 'rgba(255,255,255,0.08)', borderBottomWidth: 1 },
+  brand: { color: '#e9eefc', fontWeight: '800', fontSize: 17 },
+  chat: { padding: 16, paddingBottom: 30 },
+  bubble: { maxWidth: '86%', borderRadius: 14, padding: 11, marginBottom: 10 },
+  bubbleIn: { backgroundColor: 'rgba(255,255,255,0.08)', alignSelf: 'flex-start' },
+  bubbleOut: { backgroundColor: 'rgba(94,234,212,0.16)', alignSelf: 'flex-end' },
+  msgText: { color: '#e9eefc', fontSize: 14 },
+  composer: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderTopColor: 'rgba(255,255,255,0.08)', borderTopWidth: 1 },
+  tabs: { flexDirection: 'row', justifyContent: 'space-around', borderTopColor: 'rgba(255,255,255,0.08)', borderTopWidth: 1, paddingVertical: 8 },
+  tab: { paddingHorizontal: 10, paddingVertical: 6 },
+  tabText: { color: '#8b97b5', fontSize: 12 },
+  tabActive: { color: '#5eead4', fontWeight: '700' },
+  modalMask: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(2,5,14,0.72)' },
+  modal: { backgroundColor: '#10162a', borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 20, alignItems: 'center' },
+  progress: { height: 8, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.08)', overflow: 'hidden', marginVertical: 8 },
+  progressFill: { height: 8, backgroundColor: '#5eead4' },
+})

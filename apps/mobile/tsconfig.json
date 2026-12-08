@@ -1,0 +1,15 @@
+{
+  "extends": "@react-native/typescript-config/tsconfig.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@nexuschat/core": ["../../packages/core/src/index.ts"],
+      "@nexuschat/core/*": ["../../packages/core/src/*.ts"]
+    },
+    "lib": ["ES2022", "DOM"],
+    "skipLibCheck": true,
+    "noUnusedLocals": false,
+    "noUnusedParameters": false
+  },
+  "include": ["src", "App.tsx", "index.js", "__tests__"]
+}

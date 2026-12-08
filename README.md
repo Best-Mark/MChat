@@ -1,6 +1,6 @@
 # NexusChat（暂定）
 
-无服务器、去中心化、基于密钥身份的即时通讯应用。当前仓库是**可交互验证原型**：在浏览器中演示身份生成/恢复、本地加密存储、密文聊天、备份封印与身份隔离校验、蓝牙/LAN 传输流程、退出即焚；生产端方案见 [docs/01-技术设计.md](docs/01-技术设计.md)，开发任务见 [docs/02-任务清单.md](docs/02-任务清单.md)。
+无服务器、去中心化、基于密钥身份的即时通讯应用。仓库为 monorepo：跨平台核心包 + H5 验证原型 + React Native 双端应用。技术方案见 [docs/01-技术设计.md](docs/01-技术设计.md)，任务清单见 [docs/02-任务清单.md](docs/02-任务清单.md)。
 
 ## 红线
 
@@ -10,26 +10,57 @@
 4. 导出文件不含助记词、私钥、会话密钥，仅含聊天内容密文，并做身份封印与签名。
 5. 退出登录或卸载重装销毁本机消息与媒体缓存，仅保留身份和联系人。
 
+## 目录
+
+```
+packages/core/   跨平台核心：身份、加密、消息、备份、存储/传输适配器
+apps/web/        H5 验证原型（Vite + React）
+apps/mobile/     React Native 0.76 双端应用（iOS / Android）
+scripts/         开发用无状态 relay
+docs/            技术方案与任务清单
+```
+
 ## 快速开始
 
 ```bash
 npm install
-npm run dev      # http://localhost:5173
-npm run build    # 类型检查 + 生产构建
-npm test         # 核心链路测试
+npm test                 # 核心链路测试（含身份隔离、签名、relay 传输）
+npm run build            # 核心类型检查 + H5 构建
+npm run dev              # H5 原型 http://localhost:5173
 ```
 
-打开两个浏览器标签页即可演示跨"设备"密文聊天：先在一个标签创建身份并复制 DID，在另一个标签导入助记词恢复身份，再互相添加联系人。
+### 走真实网络（可选）
 
-## 原型与生产的差异
-
-原型用 Web Crypto / IndexedDB / BroadcastChannel 模拟 Keychain / SQLCipher / Waku，用文件下载与BroadcastChannel 模拟 LAN/BT 传输；密钥在演示中存放于 localStorage，**不可用于真实保密通信**。替换清单见技术方案第 4 节。
-
-## 目录
-
+```bash
+npm run dev:relay        # 启动开发用无状态 relay ws://localhost:8787
+cp apps/web/.env.example apps/web/.env
+npm run dev              # 此时 H5 通过 WebSocket relay 通信
 ```
-src/core/       身份、加密、存储、消息、备份、传输
-src/components/ 身份引导、解锁、会话、聊天、加好友、备份、传输
-docs/           技术方案与任务清单
-src/core/core.test.ts  核心链路测试（npm test）
+
+开发 relay 只按主题转发密文，不持久化、不认识账号，不能当生产服务部署。生产替换为自托管 Nostr/Waku relay。
+
+### APP 端
+
+```bash
+# 先启动 Metro
+npm run start -w @nexuschat/mobile
+
+# 另一个终端（需本机配置 Xcode / Android SDK）
+npm run ios -w @nexuschat/mobile
+npm run android -w @nexuschat/mobile
 ```
+
+Android 模拟器若无法连接 `ws://localhost:8787`，把 `apps/mobile/src/config.ts` 中的地址改为 `ws://10.0.2.2:8787`；真机改为电脑的局域网地址。
+
+## M1 已实现
+
+- 核心层平台适配：`setCryptoProvider` / `setSecureStore` / `setVaultDriver`，Web 用 Web Crypto/IndexedDB/localStorage，移动端用 quick-crypto/Keychain/SQLCipher。
+- 消息信封增加 Ed25519 签名，接收方用联系人公钥验签。
+- `RelayTransport`：可配置 relay 的 WebSocket 传输，支持密文消息、设备发现、分块传输与 ACK。
+- RN 双端骨架：身份创建/导入、会话、联系人、备份、传输、退出即焚。
+
+## 限制
+
+- 原生构建必须在 macOS（iOS）与配置 Android SDK 的机器上完成，当前环境只做代码与静态检查。
+- 多媒体加密上传、WebRTC 通话、蓝牙/LAN 传输属于 M3/M4，尚未实现。
+- H5 原型默认使用 BroadcastChannel；设置 `VITE_RELAY_URLS` 后才走真实 relay。

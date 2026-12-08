@@ -1,34 +1,30 @@
 {
-  "name": "nexuschat",
+  "name": "nexuschat-monorepo",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "无服务器、去中心化、基于密钥身份的即时通讯应用（可交互验证原型）",
+  "description": "无服务器、去中心化、基于密钥身份的即时通讯应用",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
   "engines": {
     "node": ">=20"
   },
   "scripts": {
-    "dev": "vite --host",
-    "build": "tsc --noEmit && vite build",
-    "preview": "vite preview --host",
-    "typecheck": "tsc --noEmit",
-    "test": "vitest run"
-  },
-  "dependencies": {
-    "@noble/curves": "^1.9.0",
-    "@noble/hashes": "^1.8.0",
-    "bip39": "^3.1.2",
-    "buffer": "^6.0.3",
-    "qrcode.react": "^4.2.0",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "dev": "npm run dev -w @nexuschat/web",
+    "dev:relay": "node scripts/dev-relay.mjs",
+    "build": "npm run typecheck -w @nexuschat/core && npm run build -w @nexuschat/web",
+    "test": "npm test -w @nexuschat/core",
+    "typecheck": "npm run typecheck -w @nexuschat/core && npm run typecheck -w @nexuschat/web && npm run typecheck -w @nexuschat/mobile",
+    "ios": "npm run ios -w @nexuschat/mobile",
+    "android": "npm run android -w @nexuschat/mobile",
+    "mobile:start": "npm run start -w @nexuschat/mobile",
+    "preview": "npm run preview -w @nexuschat/web"
   },
   "devDependencies": {
-    "@types/react": "^18.3.12",
-    "@types/react-dom": "^18.3.1",
-    "@vitejs/plugin-react": "^4.3.4",
     "typescript": "^5.6.3",
-    "vite": "^5.4.11",
-    "vitest": "^2.1.8"
+    "vitest": "^2.1.8",
+    "ws": "^8.23.1"
   }
 }
