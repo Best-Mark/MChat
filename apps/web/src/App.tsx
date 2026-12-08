@@ -1,7 +1,8 @@
-import { Fragment, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { Landing } from './components/Landing'
 import { Onboarding } from './components/Onboarding'
+import { ParticleQr } from './components/ParticleQr'
 import { QrScanner } from './components/QrScanner'
 import { createBackup, importBackup, recordToStored } from '@nexuschat/core/backup'
 import { getDeviceAddr } from '@nexuschat/core/device'
@@ -304,6 +305,12 @@ export default function App() {
     const timer = window.setInterval(() => setQrNonce(toHex(randomBytes(4))), 9000)
     return () => window.clearInterval(timer)
   }, [subView, xferRole])
+
+  // 配对码内容按 nonce 轮换；ts 不进依赖，避免每次渲染都重排沙粒
+  const pairPayload = useMemo(
+    () => (devAddr && identity ? transferQrPayload(identity, `设备-${devAddr.slice(-6).toUpperCase()}`, devAddr, qrNonce) : 'nexuschat'),
+    [identity, devAddr, qrNonce],
+  )
 
   // 新消息自动滚到底部
   useEffect(() => {
@@ -918,15 +925,15 @@ export default function App() {
             <div className="card">
               <div className="row between">
                 <div className="title-line">等待旧设备扫描…</div>
-                <span className="chip">配对码自动更新</span>
+                <span className="chip">沙粒实时动态</span>
               </div>
               <p className="muted small" style={{ lineHeight: 1.7 }}>在旧设备上打开「聊天记录迁移 → 这是旧设备」，扫描下面的码。</p>
-              <div className="qr-wrap qr-live" key={qrNonce} style={{ margin: '12px auto 10px', display: 'table' }}>
-                <QRCodeSVG value={devAddr && identity ? transferQrPayload(identity, `设备-${devAddr.slice(-6).toUpperCase()}`, devAddr, qrNonce) : 'nexuschat'} size={196} level="M" />
+              <div className="qr-wrap" style={{ margin: '12px auto 10px', display: 'table' }}>
+                <ParticleQr value={pairPayload} size={196} />
               </div>
               <div className="row between">
-                <span className="small muted ellipsis">仅本次运行有效 · 不含密钥</span>
-                <button className="btn slim" onClick={() => copyText(devAddr && identity ? transferQrPayload(identity, `设备-${devAddr.slice(-6).toUpperCase()}`, devAddr, qrNonce) : '', '配对码')}>复制</button>
+                <span className="small muted ellipsis">码面持续变化 · 仅本次运行有效 · 不含密钥</span>
+                <button className="btn slim" onClick={() => copyText(pairPayload, '配对码')}>复制</button>
               </div>
             </div>
           )}

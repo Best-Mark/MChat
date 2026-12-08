@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator, Alert, Clipboard, Image, Modal, SafeAreaView, ScrollView, StatusBar, StyleSheet,
   Text, TextInput, TouchableOpacity, View,
@@ -225,6 +225,12 @@ export default function App() {
     const timer = setInterval(() => setQrNonce(toHex(randomBytes(4))), 9000)
     return () => clearInterval(timer)
   }, [screen, xferRole])
+
+  // 配对码内容按 nonce 轮换；ts 不进依赖，避免每次渲染都重排沙粒
+  const pairPayload = useMemo(
+    () => (devAddr && identity ? transferQrPayload(identity, `设备-${devAddr.slice(-6).toUpperCase()}`, devAddr, qrNonce) : 'nexuschat'),
+    [identity, devAddr, qrNonce],
+  )
 
   async function submitUnlock() {
     if (lockBusy || !unlockPass) return
@@ -892,15 +898,15 @@ export default function App() {
                 <View style={styles.card}>
                   <View style={styles.rowBetween}>
                     <Text style={styles.title}>等待旧设备识别…</Text>
-                    <Text style={styles.link}>配对码自动更新</Text>
+                    <Text style={styles.link}>沙粒实时动态</Text>
                   </View>
                   <Text style={styles.muted}>在旧设备上打开「聊天记录迁移 → 这是旧设备」，识别下面的码。</Text>
                   <View style={{ alignItems: 'center', marginVertical: 10 }}>
-                    <QrView key={qrNonce} value={devAddr && identity ? transferQrPayload(identity, `设备-${devAddr.slice(-6).toUpperCase()}`, devAddr, qrNonce) : 'nexuschat'} size={196} />
+                    <QrView dynamic value={pairPayload} size={196} />
                   </View>
                   <View style={styles.rowBetween}>
-                    <Text style={styles.tiny}>仅本次运行有效 · 不含密钥</Text>
-                    <TouchableOpacity onPress={() => copyText(devAddr && identity ? transferQrPayload(identity, `设备-${devAddr.slice(-6).toUpperCase()}`, devAddr, qrNonce) : '', '配对码')}>
+                    <Text style={styles.tiny}>码面持续变化 · 仅本次运行有效 · 不含密钥</Text>
+                    <TouchableOpacity onPress={() => copyText(pairPayload, '配对码')}>
                       <Text style={styles.link}>复制</Text>
                     </TouchableOpacity>
                   </View>
