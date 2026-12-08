@@ -41,6 +41,10 @@ export type Contact = {
   edPub: string
   xPub: string
   createdAt: number
+  /** 对方自称昵称（随二维码点对点交换而来，仅存本机） */
+  nickname?: string
+  /** 对方头像小图 dataURL（同上，未交换到则无） */
+  avatar?: string
 }
 
 export type BackupRecord = {

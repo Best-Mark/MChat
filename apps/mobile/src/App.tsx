@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  ActivityIndicator, Alert, Modal, SafeAreaView, ScrollView, StatusBar, StyleSheet,
+  ActivityIndicator, Alert, Image, Modal, SafeAreaView, ScrollView, StatusBar, StyleSheet,
   Text, TextInput, TouchableOpacity, View,
 } from 'react-native'
 import DocumentPicker from 'react-native-document-picker'
 import RNFS from 'react-native-fs'
+// @ts-ignore RN 内部模块无 TS 声明：裁剪/缩放头像用（displaySize 等比输出）
+import NativeImageEditor from 'react-native/Libraries/Image/NativeImageEditor'
 import { QrView } from './QrView'
 import {
-  bindOutbox, burnMessages, changeLockPassword, clearPersistedIdentity, contactFromDid, contactFromQr, createBackup,
-  createIdentity, enqueueOutbox, fromB64, getLockStatus, identityFingerprint, identityFromMnemonic, identityQrPayload,
-  importBackup, listContacts, listMessages, loadPersistedIdentity, makeId, openMessage, passwordStrengthError,
-  persistIdentity, putContact, putMessage, recordToStored, RelayTransport, sealMessage,
+  bindOutbox, burnMessages, changeLockPassword, clearPersistedIdentity, contactDisplayName, contactFromDid, contactFromQr, createBackup,
+  createIdentity, emptyProfile, enqueueOutbox, fromB64, getLockStatus, identityFingerprint, identityFromMnemonic, identityQrPayload,
+  importBackup, listContacts, listMessages, loadPersistedIdentity, loadProfile, makeId, openMessage, passwordStrengthError,
+  persistIdentity, putContact, putMessage, qrAvatarOf, recordToStored, RelayTransport, saveProfile, sealMessage,
   setBiometricEnabled, setLocalLock, toB64, toStored, unlockWithBiometric, unlockWithPassword,
-  type Contact, type IdentityMaterial, type LockStatus, type Peer, type PlainMessage,
+  type Contact, type IdentityMaterial, type LockStatus, type Peer, type PlainMessage, type Profile,
   type StoredMessage, type Transport, type TransferMode,
 } from '@nexuschat/core'
 import { RELAY_URLS } from './config'
@@ -58,6 +60,10 @@ export default function App() {
   const [bioOn, setBioOn] = useState(false)
   const [lockBusy, setLockBusy] = useState(false)
   const [showMnemonic, setShowMnemonic] = useState(false)
+  /** 个人资料（头像/昵称）：只存本机，随公钥二维码点对点交换 */
+  const [profile, setProfile] = useState<Profile>(emptyProfile())
+  const [profileDraft, setProfileDraft] = useState<Profile>(emptyProfile())
+  const [profileOpen, setProfileOpen] = useState(false)
   /** 设备传输分步向导：1 通道 → 2 设备 → 3 发送 */
   const [transferStep, setTransferStep] = useState(1)
   const [mode, setMode] = useState<TransferMode>('lan')
@@ -114,6 +120,7 @@ export default function App() {
   const bootstrap = useCallback(async (me: IdentityMaterial) => {
     identityRef.current = me
     setIdentity(me)
+    setProfile(await loadProfile())
     await reload(me)
     if (!transport.current) {
       const t = new RelayTransport(me.did, `NexusChat-${me.shortDid.slice(-6)}`, RELAY_URLS)
@@ -140,7 +147,7 @@ export default function App() {
               : body.kind === 'media' ? `[媒体] ${body.media?.name ?? '附件'}`
                 : (body.text ?? ''),
           }))
-          notify('收到新消息', `${from.alias}：${body.kind === 'voice' ? '[语音消息]' : body.kind === 'media' ? '[媒体]' : body.text ?? ''}`)
+          notify('收到新消息', `${contactDisplayName(from)}：${body.kind === 'voice' ? '[语音消息]' : body.kind === 'media' ? '[媒体]' : body.text ?? ''}`)
         } catch {
           notify('无法解密', '收到一条不属于当前身份的消息')
         }
@@ -385,9 +392,66 @@ export default function App() {
       setAddOpen(false)
       setDidInput('')
       setAliasInput('')
-      notify('已添加联系人', contact.alias)
+      notify('已添加联系人', contactDisplayName(contact))
     } catch (e) {
       notify('添加失败', (e as Error).message)
+    }
+  }
+
+  /** 裁成居中方图并输出小 JPEG dataURL：160px 本机展示、64px 二维码交换 */
+  function cropToSquareDataUrl(uri: string, outSize: number): Promise<string> {
+    return new Promise((resolve, reject) => {
+      Image.getSize(
+        uri,
+        (w, h) => {
+          const side = Math.min(w, h)
+          NativeImageEditor.cropImage(
+            uri,
+            {
+              offset: { x: (w - side) / 2, y: (h - side) / 2 },
+              size: { width: side, height: side },
+              displaySize: { width: outSize, height: outSize },
+              resizeMode: 'stretch',
+            },
+            (outUri: string) => {
+              RNFS.readFile(outUri, 'base64')
+                .then((b64: string) => resolve(`data:image/jpeg;base64,${b64}`))
+                .catch(() => reject(new Error('头像处理失败')))
+            },
+            (err: string) => reject(new Error(err || '头像处理失败')),
+          )
+        },
+        () => reject(new Error('图片读取失败')),
+      )
+    })
+  }
+
+  async function pickAvatarImage() {
+    try {
+      const res = await DocumentPicker.pick({ type: [DocumentPicker.types.images] })
+      const asset = res[0]
+      if (!asset?.uri) return
+      if (asset.size && asset.size > 12 * 1024 * 1024) throw new Error('图片过大，请换一张')
+      const [avatar, avatarQr] = await Promise.all([cropToSquareDataUrl(asset.uri, 160), cropToSquareDataUrl(asset.uri, 64)])
+      setProfileDraft((p) => ({ ...p, avatar, avatarQr }))
+    } catch (e) {
+      if (!DocumentPicker.isCancel(e)) notify('头像设置失败', (e as Error).message)
+    }
+  }
+
+  async function saveProfileForm() {
+    if (lockBusy) return
+    setLockBusy(true)
+    try {
+      const saved = await saveProfile(profileDraft)
+      setProfile(saved)
+      setProfileDraft(saved)
+      setProfileOpen(false)
+      notify('资料已保存在本机')
+    } catch (e) {
+      notify('保存失败', (e as Error).message)
+    } finally {
+      setLockBusy(false)
     }
   }
 
@@ -486,7 +550,7 @@ export default function App() {
             value={unlockPass}
             onChangeText={setUnlockPass}
             placeholder="本地密码"
-            placeholderTextColor="#8b97b5"
+            placeholderTextColor="#9e9587"
             secureTextEntry
           />
           {unlockErr ? <Text style={styles.err}>{unlockErr}</Text> : null}
@@ -538,7 +602,7 @@ export default function App() {
             <>
               <Text style={styles.h2}>导入助记词</Text>
               <Text style={styles.lead}>恢复身份不会恢复任何聊天记录。</Text>
-              <TextInput style={styles.input} multiline value={importText} onChangeText={setImportText} placeholder="输入 12 或 24 个单词" placeholderTextColor="#8b97b5" />
+              <TextInput style={styles.input} multiline value={importText} onChangeText={setImportText} placeholder="输入 12 或 24 个单词" placeholderTextColor="#9e9587" />
               <TouchableOpacity style={styles.primary} onPress={() => restoreIdentity()}><Text style={styles.primaryText}>下一步 · 设置本地密码</Text></TouchableOpacity>
             </>
           )}
@@ -546,9 +610,9 @@ export default function App() {
             <>
               <Text style={styles.h2}>设置本地密码</Text>
               <Text style={styles.lead}>用于打开 App 时快速解锁，只保存在这台设备上，不能替代助记词身份，换设备后需重新设置。</Text>
-              <TextInput style={styles.input} value={pw1} onChangeText={setPw1} placeholder="本地密码（至少 8 位，含字母 / 数字 / 符号至少两类）" placeholderTextColor="#8b97b5" secureTextEntry />
+              <TextInput style={styles.input} value={pw1} onChangeText={setPw1} placeholder="本地密码（至少 8 位，含字母 / 数字 / 符号至少两类）" placeholderTextColor="#9e9587" secureTextEntry />
               {pw1 && passwordStrengthError(pw1) ? <Text style={styles.err}>{passwordStrengthError(pw1)}</Text> : null}
-              <TextInput style={styles.input} value={pw2} onChangeText={setPw2} placeholder="确认密码" placeholderTextColor="#8b97b5" secureTextEntry />
+              <TextInput style={styles.input} value={pw2} onChangeText={setPw2} placeholder="确认密码" placeholderTextColor="#9e9587" secureTextEntry />
               {bioSupported && (
                 <TouchableOpacity style={styles.btn} onPress={() => setBioOn(!bioOn)}>
                   <Text style={styles.btnText}>{bioOn ? '✓' : '○'} 同时启用面容 / 指纹解锁</Text>
@@ -584,7 +648,10 @@ export default function App() {
         <>
           <View style={styles.header}>
             <TouchableOpacity onPress={() => setActiveChat(null)}><Text style={styles.link}>‹ 返回</Text></TouchableOpacity>
-            <Text style={styles.h2}>{activeChat.alias}</Text>
+            <View style={styles.avatarSm}>
+              {activeChat.avatar ? <Image source={{ uri: activeChat.avatar }} style={styles.avatarImg} /> : <Text style={styles.avatarText}>{contactDisplayName(activeChat).slice(0, 1).toUpperCase()}</Text>}
+            </View>
+            <Text style={styles.h2}>{contactDisplayName(activeChat)}</Text>
           </View>
           <ScrollView
             ref={chatScrollRef}
@@ -600,7 +667,7 @@ export default function App() {
             ))}
           </ScrollView>
           <View style={styles.composer}>
-            <TextInput style={styles.input} value={draft} onChangeText={setDraft} placeholder="输入加密消息…" placeholderTextColor="#8b97b5" />
+            <TextInput style={styles.input} value={draft} onChangeText={setDraft} placeholder="输入加密消息…" placeholderTextColor="#9e9587" />
             <TouchableOpacity style={styles.primarySmall} disabled={busy} onPress={() => void sendText()}><Text style={styles.primaryText}>发送</Text></TouchableOpacity>
           </View>
         </>
@@ -614,8 +681,15 @@ export default function App() {
                 const last = lastByChat.get(c.did)
                 return (
                   <TouchableOpacity key={c.did} style={styles.card} onPress={() => setActiveChat(c)}>
-                    <Text style={styles.title}>{c.alias}</Text>
-                    <Text style={styles.muted}>{last ? plain[last.id] ?? '…' : '开始一段加密对话'}</Text>
+                    <View style={styles.rowCenter}>
+                      <View style={styles.avatarSm}>
+                        {c.avatar ? <Image source={{ uri: c.avatar }} style={styles.avatarImg} /> : <Text style={styles.avatarText}>{contactDisplayName(c).slice(0, 1).toUpperCase()}</Text>}
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.title}>{contactDisplayName(c)}</Text>
+                        <Text style={styles.muted}>{last ? plain[last.id] ?? '…' : '开始一段加密对话'}</Text>
+                      </View>
+                    </View>
                   </TouchableOpacity>
                 )
               })}
@@ -631,12 +705,38 @@ export default function App() {
                 </TouchableOpacity>
               ))}
               <Text style={styles.section}>联系人 · {contacts.length}</Text>
-              {contacts.map((c) => <View key={c.did} style={styles.card}><Text style={styles.title}>{c.alias}</Text><Text style={styles.muted}>{c.did.slice(0, 26)}…</Text></View>)}
+              {contacts.map((c) => (
+                <View key={c.did} style={styles.card}>
+                  <View style={styles.rowCenter}>
+                    <View style={styles.avatarSm}>
+                      {c.avatar ? <Image source={{ uri: c.avatar }} style={styles.avatarImg} /> : <Text style={styles.avatarText}>{contactDisplayName(c).slice(0, 1).toUpperCase()}</Text>}
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.title}>{contactDisplayName(c)}</Text>
+                      <Text style={styles.muted}>{c.did.slice(0, 26)}…</Text>
+                    </View>
+                  </View>
+                </View>
+              ))}
               <TouchableOpacity style={styles.btn} onPress={() => setAddOpen(true)}><Text style={styles.btnText}>＋ 通过公钥 / 二维码添加</Text></TouchableOpacity>
             </>
           )}
           {screen === 'me' && (
             <>
+              <Text style={styles.section}>我的资料</Text>
+              <TouchableOpacity style={styles.card} onPress={() => { setProfileDraft(profile); setProfileOpen(true) }}>
+                <View style={styles.rowCenter}>
+                  <View style={styles.avatarLg}>
+                    {profile.avatar ? <Image source={{ uri: profile.avatar }} style={styles.avatarImg} /> : <Text style={styles.avatarText}>{(profile.nickname || identity.shortDid).slice(0, 1).toUpperCase()}</Text>}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.profileName}>{profile.nickname || '设置昵称'}</Text>
+                    <Text style={styles.muted}>{identity.shortDid}</Text>
+                  </View>
+                  <Text style={styles.link}>编辑</Text>
+                </View>
+                <Text style={styles.muted}>头像与昵称只保存在本机，添加联系人时随公钥二维码点对点交换，不经任何服务器。</Text>
+              </TouchableOpacity>
               <Text style={styles.section}>身份</Text>
               <View style={styles.card}>
                 <Text style={styles.title}>身份 · 密钥即账号</Text>
@@ -787,7 +887,7 @@ export default function App() {
         <View style={styles.modalMask}>
           <View style={styles.modal}>
             <Text style={styles.h2}>我的公钥名片</Text>
-            <QrView value={identityQrPayload(identity, identity.shortDid)} size={200} />
+            <QrView value={identityQrPayload(identity, profile.nickname || identity.shortDid, { nickname: profile.nickname || undefined, avatar: qrAvatarOf(profile.avatarQr, profile.avatar) })} size={200} />
             <Text style={styles.mono}>{identity.did}</Text>
             <TouchableOpacity style={styles.btn} onPress={() => setQrOpen(false)}><Text style={styles.btnText}>关闭</Text></TouchableOpacity>
           </View>
@@ -798,10 +898,39 @@ export default function App() {
         <View style={styles.modalMask}>
           <View style={styles.modal}>
             <Text style={styles.h2}>添加联系人</Text>
-            <TextInput style={styles.input} value={didInput} onChangeText={setDidInput} placeholder="完整 DID 或二维码文本" placeholderTextColor="#8b97b5" multiline />
-            <TextInput style={styles.input} value={aliasInput} onChangeText={setAliasInput} placeholder="备注名称" placeholderTextColor="#8b97b5" />
+            <TextInput style={styles.input} value={didInput} onChangeText={setDidInput} placeholder="完整 DID 或二维码文本" placeholderTextColor="#9e9587" multiline />
+            <TextInput style={styles.input} value={aliasInput} onChangeText={setAliasInput} placeholder="备注名称" placeholderTextColor="#9e9587" />
             <TouchableOpacity style={styles.primary} onPress={() => void addContact()}><Text style={styles.primaryText}>添加</Text></TouchableOpacity>
             <TouchableOpacity style={styles.btn} onPress={() => setAddOpen(false)}><Text style={styles.btnText}>取消</Text></TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={profileOpen} transparent animationType="slide" onRequestClose={() => setProfileOpen(false)}>
+        <View style={styles.modalMask}>
+          <View style={styles.modal}>
+            <Text style={styles.h2}>编辑资料</Text>
+            <View style={styles.rowCenter}>
+              <TouchableOpacity style={styles.avatarLg} onPress={() => void pickAvatarImage()}>
+                {profileDraft.avatar ? <Image source={{ uri: profileDraft.avatar }} style={styles.avatarImg} /> : <Text style={styles.avatarText}>{(profileDraft.nickname || identity.shortDid).slice(0, 1).toUpperCase()}</Text>}
+              </TouchableOpacity>
+              <View style={{ flex: 1 }}>
+                <TouchableOpacity style={styles.btn} onPress={() => void pickAvatarImage()}>
+                  <Text style={styles.btnText}>更换头像</Text>
+                </TouchableOpacity>
+                {profileDraft.avatar ? (
+                  <TouchableOpacity style={styles.btn} onPress={() => setProfileDraft((p) => ({ ...p, avatar: null, avatarQr: null }))}>
+                    <Text style={styles.btnText}>移除头像</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            </View>
+            <TextInput style={styles.input} value={profileDraft.nickname} onChangeText={(v) => setProfileDraft((p) => ({ ...p, nickname: v }))} placeholder="昵称（对方看到的名字）" placeholderTextColor="#9e9587" maxLength={24} />
+            <Text style={styles.muted}>头像与昵称只保存在本机，添加联系人时随公钥二维码点对点交换，不经任何服务器。</Text>
+            <TouchableOpacity style={styles.primary} disabled={lockBusy} onPress={() => void saveProfileForm()}>
+              <Text style={styles.primaryText}>{lockBusy ? '保存中…' : '保存'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.btn} onPress={() => setProfileOpen(false)}><Text style={styles.btnText}>取消</Text></TouchableOpacity>
           </View>
         </View>
       </Modal>
@@ -816,13 +945,13 @@ export default function App() {
             </Text>
             <Text style={styles.muted}>本地密码只保存在这台设备上，不上传、不可恢复。</Text>
             {lockSheet !== 'set' && (
-              <TextInput style={styles.input} value={pwOld} onChangeText={setPwOld} placeholder="当前本地密码" placeholderTextColor="#8b97b5" secureTextEntry />
+              <TextInput style={styles.input} value={pwOld} onChangeText={setPwOld} placeholder="当前本地密码" placeholderTextColor="#9e9587" secureTextEntry />
             )}
             {(lockSheet === 'set' || lockSheet === 'change') && (
               <>
-                <TextInput style={styles.input} value={pw1} onChangeText={setPw1} placeholder="新密码（至少 8 位，含字母 / 数字 / 符号至少两类）" placeholderTextColor="#8b97b5" secureTextEntry />
+                <TextInput style={styles.input} value={pw1} onChangeText={setPw1} placeholder="新密码（至少 8 位，含字母 / 数字 / 符号至少两类）" placeholderTextColor="#9e9587" secureTextEntry />
                 {pw1 && passwordStrengthError(pw1) ? <Text style={styles.err}>{passwordStrengthError(pw1)}</Text> : null}
-                <TextInput style={styles.input} value={pw2} onChangeText={setPw2} placeholder="确认新密码" placeholderTextColor="#8b97b5" secureTextEntry />
+                <TextInput style={styles.input} value={pw2} onChangeText={setPw2} placeholder="确认新密码" placeholderTextColor="#9e9587" secureTextEntry />
               </>
             )}
             {lockSheet === 'set' && bioSupported && (
@@ -843,48 +972,55 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: '#070b18' },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#070b18' },
+  safe: { flex: 1, backgroundColor: '#14110d' },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#14110d' },
   flex: { flex: 1 },
   content: { padding: 18, paddingBottom: 40 },
-  h1: { fontSize: 34, fontWeight: '800', color: '#e9eefc', marginTop: 28, marginBottom: 12 },
-  h2: { fontSize: 20, fontWeight: '700', color: '#e9eefc', marginBottom: 12 },
-  lead: { color: '#8b97b5', lineHeight: 22, marginBottom: 24 },
-  section: { color: '#8b97b5', fontSize: 12, letterSpacing: 1, marginTop: 18, marginBottom: 10 },
-  title: { color: '#e9eefc', fontWeight: '700', marginBottom: 6 },
-  muted: { color: '#8b97b5', fontSize: 13, lineHeight: 20 },
-  err: { color: '#fb7185', marginBottom: 12 },
-  tiny: { color: '#8b97b5', fontSize: 11, marginTop: 4 },
-  link: { color: '#5eead4', fontSize: 13 },
-  mono: { color: '#8b97b5', fontFamily: 'monospace', fontSize: 11, lineHeight: 18, marginVertical: 8 },
-  card: { backgroundColor: 'rgba(255,255,255,0.05)', borderColor: 'rgba(255,255,255,0.09)', borderWidth: 1, borderRadius: 16, padding: 14, marginBottom: 10 },
+  h1: { fontSize: 34, fontWeight: '800', color: '#f2ede3', marginTop: 28, marginBottom: 12 },
+  h2: { fontSize: 20, fontWeight: '700', color: '#f2ede3', marginBottom: 12 },
+  lead: { color: '#9e9587', lineHeight: 22, marginBottom: 24 },
+  section: { color: '#9e9587', fontSize: 11, letterSpacing: 2, marginTop: 18, marginBottom: 10 },
+  title: { color: '#f2ede3', fontWeight: '700', marginBottom: 6 },
+  muted: { color: '#9e9587', fontSize: 13, lineHeight: 20 },
+  err: { color: '#d97a68', marginBottom: 12 },
+  tiny: { color: '#9e9587', fontSize: 11, marginTop: 4 },
+  link: { color: '#c9a468', fontSize: 13 },
+  mono: { color: '#9e9587', fontFamily: 'monospace', fontSize: 11, lineHeight: 18, marginVertical: 8 },
+  card: { backgroundColor: 'rgba(255,255,255,0.05)', borderColor: 'rgba(244,237,225,0.1)', borderWidth: 1, borderRadius: 16, padding: 14, marginBottom: 10 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 6 },
+  rowCenter: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 6 },
   stepsRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
-  stepPill: { color: '#8b97b5', fontSize: 12, borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
-  stepPillActive: { color: '#5eead4', borderColor: '#5eead4', backgroundColor: 'rgba(94,234,212,0.12)' },
-  cardSelected: { borderColor: '#5eead4' },
-  word: { color: '#e9eefc', backgroundColor: 'rgba(0,0,0,0.3)', padding: 8, marginBottom: 4, borderRadius: 8, overflow: 'hidden' },
-  input: { borderColor: 'rgba(255,255,255,0.12)', borderWidth: 1, backgroundColor: 'rgba(0,0,0,0.3)', borderRadius: 12, padding: 12, color: '#e9eefc', minHeight: 44, marginBottom: 12 },
-  primary: { backgroundColor: '#5eead4', borderRadius: 12, padding: 14, alignItems: 'center', marginBottom: 10 },
-  primarySmall: { backgroundColor: '#5eead4', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10 },
-  primaryText: { color: '#052018', fontWeight: '700' },
-  btn: { borderColor: 'rgba(255,255,255,0.15)', borderWidth: 1, borderRadius: 12, padding: 14, alignItems: 'center', marginBottom: 10 },
-  btnText: { color: '#e9eefc', fontWeight: '600' },
-  danger: { backgroundColor: 'rgba(251,113,133,0.12)', borderColor: 'rgba(251,113,133,0.4)', borderWidth: 1, borderRadius: 12, padding: 14, alignItems: 'center', marginTop: 16 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, borderBottomColor: 'rgba(255,255,255,0.08)', borderBottomWidth: 1 },
-  brand: { color: '#e9eefc', fontWeight: '800', fontSize: 17 },
+  stepPill: { color: '#9e9587', fontSize: 12, borderWidth: 1, borderColor: 'rgba(244,237,225,0.12)', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 5 },
+  stepPillActive: { color: '#c9a468', borderColor: '#c9a468', backgroundColor: 'rgba(201,164,104,0.12)' },
+  cardSelected: { borderColor: '#c9a468' },
+  word: { color: '#f2ede3', backgroundColor: 'rgba(0,0,0,0.3)', padding: 8, marginBottom: 4, borderRadius: 8, overflow: 'hidden' },
+  input: { borderColor: 'rgba(244,237,225,0.12)', borderWidth: 1, backgroundColor: 'rgba(0,0,0,0.3)', borderRadius: 12, padding: 12, color: '#f2ede3', minHeight: 44, marginBottom: 12 },
+  primary: { backgroundColor: '#c9a468', borderRadius: 12, padding: 14, alignItems: 'center', marginBottom: 10 },
+  primarySmall: { backgroundColor: '#c9a468', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10 },
+  primaryText: { color: '#241a0c', fontWeight: '700' },
+  btn: { borderColor: 'rgba(244,237,225,0.15)', borderWidth: 1, borderRadius: 12, padding: 14, alignItems: 'center', marginBottom: 10 },
+  btnText: { color: '#f2ede3', fontWeight: '600' },
+  danger: { backgroundColor: 'rgba(217,122,104,0.12)', borderColor: 'rgba(217,122,104,0.4)', borderWidth: 1, borderRadius: 12, padding: 14, alignItems: 'center', marginTop: 16 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingVertical: 12, borderBottomColor: 'rgba(244,237,225,0.08)', borderBottomWidth: 1 },
+  brand: { color: '#f2ede3', fontWeight: '800', fontSize: 17 },
   chat: { padding: 16, paddingBottom: 30 },
   bubble: { maxWidth: '86%', borderRadius: 14, padding: 11, marginBottom: 10 },
   bubbleIn: { backgroundColor: 'rgba(255,255,255,0.08)', alignSelf: 'flex-start' },
-  bubbleOut: { backgroundColor: 'rgba(94,234,212,0.16)', alignSelf: 'flex-end' },
-  msgText: { color: '#e9eefc', fontSize: 14 },
-  composer: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderTopColor: 'rgba(255,255,255,0.08)', borderTopWidth: 1 },
-  tabs: { flexDirection: 'row', justifyContent: 'space-around', borderTopColor: 'rgba(255,255,255,0.08)', borderTopWidth: 1, paddingVertical: 8 },
+  bubbleOut: { backgroundColor: 'rgba(201,164,104,0.16)', alignSelf: 'flex-end' },
+  msgText: { color: '#f2ede3', fontSize: 14 },
+  composer: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderTopColor: 'rgba(244,237,225,0.08)', borderTopWidth: 1 },
+  tabs: { flexDirection: 'row', justifyContent: 'space-around', borderTopColor: 'rgba(244,237,225,0.08)', borderTopWidth: 1, paddingVertical: 8 },
   tab: { paddingHorizontal: 10, paddingVertical: 6 },
-  tabText: { color: '#8b97b5', fontSize: 12 },
-  tabActive: { color: '#5eead4', fontWeight: '700' },
-  modalMask: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(2,5,14,0.72)' },
-  modal: { backgroundColor: '#10162a', borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 20, alignItems: 'center' },
+  tabText: { color: '#9e9587', fontSize: 12 },
+  tabActive: { color: '#c9a468', fontWeight: '700' },
+  modalMask: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(20,17,13,0.66)' },
+  modal: { backgroundColor: '#1e1a15', borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 20, alignItems: 'center' },
   progress: { height: 8, borderRadius: 4, backgroundColor: 'rgba(255,255,255,0.08)', overflow: 'hidden', marginVertical: 8 },
-  progressFill: { height: 8, backgroundColor: '#5eead4' },
+  progressFill: { height: 8, backgroundColor: '#c9a468' },
+  /* 个人资料（头像/昵称） */
+  avatarLg: { width: 60, height: 60, borderRadius: 30, backgroundColor: '#b08d57', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  avatarSm: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#b08d57', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  avatarImg: { width: '100%', height: '100%' },
+  avatarText: { color: '#2c2114', fontWeight: '700', fontSize: 18 },
+  profileName: { color: '#f2ede3', fontWeight: '700', fontSize: 17, marginBottom: 2 },
 })

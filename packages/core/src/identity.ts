@@ -2,6 +2,7 @@ import { generateMnemonic, mnemonicToSeedSync, validateMnemonic } from 'bip39'
 import { ed25519, x25519 } from '@noble/curves/ed25519'
 import { derive, fingerprint, fromHex, toHex } from './crypto'
 import { getBiometricStore, getSecureStore } from './platform'
+import { NICKNAME_MAX, QR_AVATAR_MAX_CHARS } from './profile'
 import type { Contact } from './types'
 
 export type IdentityMaterial = {
@@ -68,16 +69,23 @@ export function createIdentity(strength: 128 | 256 = 128): IdentityMaterial {
   return identityFromMnemonic(generateMnemonic(strength))
 }
 
-/** 二维码只包含公钥信息，绝不包含助记词或私钥 */
-export function identityQrPayload(identity: IdentityMaterial, alias: string): string {
-  return JSON.stringify({
+/** 二维码只包含公钥与公开资料（昵称/头像小图），绝不包含助记词或私钥 */
+export function identityQrPayload(
+  identity: IdentityMaterial,
+  alias: string,
+  profile?: { nickname?: string; avatar?: string },
+): string {
+  const payload: Record<string, unknown> = {
     app: 'nexuschat',
     v: 1,
     did: identity.did,
     edPub: toHex(identity.edPub),
     xPub: toHex(identity.xPub),
     alias,
-  })
+  }
+  if (profile?.nickname) payload.nickname = profile.nickname.slice(0, NICKNAME_MAX)
+  if (profile?.avatar && profile.avatar.length <= QR_AVATAR_MAX_CHARS) payload.avatar = profile.avatar
+  return JSON.stringify(payload)
 }
 
 export function contactFromQr(payload: string): Contact {
@@ -91,12 +99,22 @@ export function contactFromQr(payload: string): Contact {
     edPub: toHex(edPub),
     xPub: toHex(xPub),
     createdAt: Date.now(),
+    nickname: typeof data.nickname === 'string' && data.nickname ? data.nickname.slice(0, NICKNAME_MAX) : undefined,
+    avatar: typeof data.avatar === 'string' && /^data:image\//.test(data.avatar) && data.avatar.length <= QR_AVATAR_MAX_CHARS ? data.avatar : undefined,
   }
 }
 
 export function contactFromDid(did: string, alias?: string): Contact {
   const { edPub, xPub } = parseDid(did)
   return { did, alias: alias || shortDid(did), edPub: toHex(edPub), xPub: toHex(xPub), createdAt: Date.now() }
+}
+
+/** 显示名：备注优先（用户改过），其次对方自称昵称，最后短 DID */
+export function contactDisplayName(c: { did: string; alias?: string; nickname?: string }): string {
+  const short = shortDid(c.did)
+  if (c.alias && c.alias !== short) return c.alias
+  if (c.nickname) return c.nickname
+  return c.alias || short
 }
 
 export function identityFingerprint(identity: IdentityMaterial): string {

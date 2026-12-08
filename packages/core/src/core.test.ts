@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { fromUtf8, toB64, toHex } from './crypto'
-import { createIdentity, identityFromMnemonic, persistIdentity, loadPersistedIdentity, clearPersistedIdentity } from './identity'
+import { contactDisplayName, contactFromQr, createIdentity, identityFromMnemonic, identityQrPayload, persistIdentity, loadPersistedIdentity, clearPersistedIdentity } from './identity'
+import { clearProfile, emptyProfile, loadProfile, qrAvatarOf, saveProfile } from './profile'
 import { makeId, openMessage, sealMessage, toStored } from './messaging'
 import { createBackup, importBackup } from './backup'
 import { bindOutbox, dequeueOutbox, enqueueOutbox, listOutbox } from './outbox'
@@ -283,4 +284,46 @@ describe('本地密码锁', () => {
     expect(await getLockStatus()).toMatchObject({ locked: false })
     await clearPersistedIdentity()
   }, 30000)
+})
+
+describe('个人资料（头像/昵称）', () => {
+  const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='
+
+  it('资料只存本机，保存后可读回，脏值被收敛', async () => {
+    await clearProfile()
+    expect(await loadProfile()).toEqual(emptyProfile())
+    const saved = await saveProfile({ nickname: '  阿 莫  ', avatar: tinyPng, avatarQr: tinyPng })
+    expect(saved.nickname).toBe('阿 莫')
+    expect((await loadProfile()).avatar).toBe(tinyPng)
+    await expect(saveProfile({ nickname: 'x', avatar: 'data:text/html;base64,PGgxPg==' })).rejects.toThrow('头像格式不正确')
+    await expect(saveProfile({ nickname: 'x', avatar: `data:image/png;base64,${'A'.repeat(130 * 1024)}` })).rejects.toThrow('头像过大')
+    expect((await loadProfile()).nickname).toBe('阿 莫') // 上一条失败不覆盖旧值
+    await clearProfile()
+  })
+
+  it('公钥二维码携带昵称/头像点对点交换，老二维码兼容', () => {
+    const alice = createIdentity()
+    const payload = identityQrPayload(alice, '小美', { nickname: '小美', avatar: tinyPng })
+    const c = contactFromQr(payload)
+    expect(c.did).toBe(alice.did)
+    expect(c.nickname).toBe('小美')
+    expect(c.avatar).toBe(tinyPng)
+    // 超大头像不进二维码（保证可扫），昵称仍携带
+    const lean = contactFromQr(identityQrPayload(alice, '小美', { nickname: '小美', avatar: `data:image/png;base64,${'A'.repeat(3000)}` }))
+    expect(lean.nickname).toBe('小美')
+    expect(lean.avatar).toBeUndefined()
+    // 老载荷（无昵称/头像）不报错
+    const legacy = contactFromQr(JSON.stringify({ app: 'nexuschat', v: 1, did: alice.did, edPub: alice.edPubHex, xPub: alice.xPubHex, alias: alice.shortDid }))
+    expect(legacy.nickname).toBeUndefined()
+    expect(qrAvatarOf(tinyPng, null)).toBe(tinyPng)
+    expect(qrAvatarOf(null, `data:image/png;base64,${'A'.repeat(3000)}`)).toBeUndefined()
+  })
+
+  it('显示名：备注优先，其次昵称，最后短 DID', () => {
+    const alice = createIdentity()
+    expect(contactDisplayName({ did: alice.did, alias: '同事老王', nickname: '小美' })).toBe('同事老王')
+    expect(contactDisplayName({ did: alice.did, alias: alice.shortDid, nickname: '小美' })).toBe('小美')
+    expect(contactDisplayName({ did: alice.did, alias: alice.shortDid })).toBe(alice.shortDid)
+    expect(contactDisplayName({ did: alice.did })).toBe(alice.shortDid)
+  })
 })

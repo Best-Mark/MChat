@@ -10,6 +10,7 @@ import {
 import { fromB64, randomBytes, toB64, toHex } from '@nexuschat/core/crypto'
 import {
   clearPersistedIdentity,
+  contactDisplayName,
   contactFromDid,
   contactFromQr,
   identityFingerprint,
@@ -18,6 +19,7 @@ import {
   persistIdentity,
   type IdentityMaterial,
 } from '@nexuschat/core/identity'
+import { emptyProfile, loadProfile, qrAvatarOf, saveProfile, type Profile } from '@nexuschat/core/profile'
 import { makeId, openMessage, sealMessage, toStored } from '@nexuschat/core/messaging'
 import { bindOutbox, enqueueOutbox } from '@nexuschat/core/outbox'
 import { getBiometricStore } from '@nexuschat/core/platform'
@@ -77,7 +79,7 @@ export default function App() {
   const [draft, setDraft] = useState('')
   const [peers, setPeers] = useState<PeerView[]>([])
   const [toast, setToast] = useState<Toast | null>(null)
-  const [sheet, setSheet] = useState<'add' | 'qr' | 'logout' | 'media' | 'lock' | null>(null)
+  const [sheet, setSheet] = useState<'add' | 'qr' | 'logout' | 'media' | 'lock' | 'profile' | null>(null)
   const [didInput, setDidInput] = useState('')
   const [aliasInput, setAliasInput] = useState('')
   const [mode, setMode] = useState<TransferMode>('lan')
@@ -99,6 +101,10 @@ export default function App() {
   const [bioOn, setBioOn] = useState(false)
   const [lockBusy, setLockBusy] = useState(false)
   const [showMnemonic, setShowMnemonic] = useState(false)
+  /** 个人资料（头像/昵称）：只存本机，随公钥二维码点对点交换 */
+  const [profile, setProfile] = useState<Profile>(emptyProfile())
+  const [profileDraft, setProfileDraft] = useState<Profile>(emptyProfile())
+  const avatarFileRef = useRef<HTMLInputElement | null>(null)
   const [entered, setEntered] = useState(false)
   /** 「我的」二级页：菜单层级，点进去再操作 */
   const [subView, setSubView] = useState<'backup' | 'transfer' | null>(null)
@@ -182,6 +188,7 @@ export default function App() {
   const bootstrap = useCallback(async (me: IdentityMaterial) => {
     identityRef.current = me
     setIdentity(me)
+    setProfile(await loadProfile())
     await reload(me)
     if (!transport.current) {
       const deviceName = `设备-${toHex(randomBytes(3))}`
@@ -212,7 +219,7 @@ export default function App() {
           setPlain((prev) => ({ ...prev, [stored.id]: describeBody(body) }))
           const url = voiceUrlOf(body)
           if (url) setVoiceUrls((prev) => ({ ...prev, [stored.id]: url }))
-          showToast(`收到 ${from.alias} 的消息`, 'ok')
+          showToast(`收到 ${contactDisplayName(from)} 的消息`, 'ok')
         } catch {
           showToast('收到一条无法解密的消息', 'error')
         }
@@ -347,6 +354,57 @@ export default function App() {
     setPw2('')
     setBioOn(false)
     setSheet('lock')
+  }
+
+  /** 头像压成正方形小图：160px 本机展示、64px 二维码交换 */
+  async function compressAvatar(file: File, size: number, quality: number): Promise<string> {
+    const url = URL.createObjectURL(file)
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image()
+        el.onload = () => resolve(el)
+        el.onerror = () => reject(new Error('图片读取失败'))
+        el.src = url
+      })
+      const canvas = document.createElement('canvas')
+      canvas.width = size
+      canvas.height = size
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error('当前环境不支持图片处理')
+      const side = Math.min(img.width, img.height)
+      ctx.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size)
+      return canvas.toDataURL('image/jpeg', quality)
+    } finally {
+      URL.revokeObjectURL(url)
+    }
+  }
+
+  async function pickAvatarFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    try {
+      const [avatar, avatarQr] = await Promise.all([compressAvatar(file, 160, 0.82), compressAvatar(file, 64, 0.7)])
+      setProfileDraft((p) => ({ ...p, avatar, avatarQr }))
+    } catch (err) {
+      showToast((err as Error).message, 'error')
+    }
+  }
+
+  async function saveProfileForm() {
+    if (lockBusy) return
+    setLockBusy(true)
+    try {
+      const saved = await saveProfile(profileDraft)
+      setProfile(saved)
+      setProfileDraft(saved)
+      setSheet(null)
+      showToast('资料已保存在本机', 'ok')
+    } catch (e) {
+      showToast((e as Error).message, 'error')
+    } finally {
+      setLockBusy(false)
+    }
   }
 
   async function submitLockForm() {
@@ -492,7 +550,7 @@ export default function App() {
       if (contact.did === identity.did) throw new Error('不能添加自己为联系人')
       void putContact(contact, identity.vaultKey).then(async () => {
         await reload(identity)
-        showToast(`已添加联系人 ${contact.alias}`, 'ok')
+        showToast(`已添加联系人 ${contactDisplayName(contact)}`, 'ok')
       })
       setSheet(null)
       setDidInput('')
@@ -650,8 +708,9 @@ export default function App() {
         <div className="content" ref={chatScroll}>
           <div className="chat-head">
             <button className="icon-btn" onClick={() => setActiveChat(null)}>‹</button>
+            <div className="avatar sm">{activeChat.avatar ? <img src={activeChat.avatar} alt="" /> : contactDisplayName(activeChat).slice(0, 1).toUpperCase()}</div>
             <div className="grow">
-              <div className="title-line">{activeChat.alias}</div>
+              <div className="title-line">{contactDisplayName(activeChat)}</div>
               <div className="sub-line mono ellipsis">{activeChat.did}</div>
             </div>
           </div>
@@ -861,9 +920,9 @@ export default function App() {
                 const last = lastByChat.get(c.did)
                 return (
                   <button className="list-item" key={c.did} onClick={() => setActiveChat(c)}>
-                    <div className="avatar">{c.alias.slice(0, 1).toUpperCase()}</div>
+                    <div className="avatar">{c.avatar ? <img src={c.avatar} alt="" /> : contactDisplayName(c).slice(0, 1).toUpperCase()}</div>
                     <div className="grow">
-                      <div className="title-line">{c.alias}</div>
+                      <div className="title-line">{contactDisplayName(c)}</div>
                       <div className="sub-line ellipsis">{last ? plain[last.id] ?? '…' : '开始一段加密对话'}</div>
                     </div>
                     <div className="muted small">{last ? timeOf(last.ts) : ''}</div>
@@ -896,8 +955,8 @@ export default function App() {
               <div className="section-title">联系人 · {contacts.length}</div>
               {contacts.map((c) => (
                 <div className="list-item" key={c.did} onClick={() => { setActiveChat(c) }}>
-                  <div className="avatar">{c.alias.slice(0, 1).toUpperCase()}</div>
-                  <div className="grow"><div className="title-line">{c.alias}</div><div className="sub-line mono ellipsis">{c.did.slice(0, 34)}…</div></div>
+                  <div className="avatar">{c.avatar ? <img src={c.avatar} alt="" /> : contactDisplayName(c).slice(0, 1).toUpperCase()}</div>
+                  <div className="grow"><div className="title-line">{contactDisplayName(c)}</div><div className="sub-line mono ellipsis">{c.did.slice(0, 34)}…</div></div>
                 </div>
               ))}
               <button className="btn" onClick={() => setSheet('add')}>＋ 通过公钥 / 二维码添加</button>
@@ -906,6 +965,19 @@ export default function App() {
 
           {tab === 'me' && (
             <>
+              <div className="card profile-head">
+                <button className="profile-avatar" onClick={() => { setProfileDraft(profile); setSheet('profile') }}>
+                  {profile.avatar ? <img src={profile.avatar} alt="" /> : (profile.nickname || identity.shortDid).slice(0, 1).toUpperCase()}
+                </button>
+                <div className="grow">
+                  <div className="profile-name">{profile.nickname || '设置昵称'}</div>
+                  <div className="sub-line mono ellipsis">{identity.shortDid}</div>
+                </div>
+                <button className="btn slim" onClick={() => { setProfileDraft(profile); setSheet('profile') }}>编辑</button>
+              </div>
+              <p className="muted small" style={{ lineHeight: 1.7, margin: '-4px 4px 18px' }}>
+                头像与昵称只保存在本机，添加联系人时随公钥二维码点对点交换，不经任何服务器。
+              </p>
               <div className="section-title">身份</div>
               <div className="card accent">
                 <div className="title-line">身份 · 密钥即账号</div>
@@ -985,6 +1057,34 @@ export default function App() {
         ))}
       </nav>
 
+      {sheet === 'profile' && (
+        <div className="sheet-mask" onClick={() => setSheet(null)}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="grabber" />
+            <h3>编辑资料</h3>
+            <div className="profile-edit-avatar">
+              <button className="profile-avatar lg" onClick={() => avatarFileRef.current?.click()}>
+                {profileDraft.avatar ? <img src={profileDraft.avatar} alt="" /> : (profileDraft.nickname || identity.shortDid).slice(0, 1).toUpperCase()}
+              </button>
+              <div className="row">
+                <button className="btn slim" onClick={() => avatarFileRef.current?.click()}>更换头像</button>
+                {profileDraft.avatar && (
+                  <button className="btn slim" onClick={() => setProfileDraft((p) => ({ ...p, avatar: null, avatarQr: null }))}>移除</button>
+                )}
+              </div>
+            </div>
+            <input ref={avatarFileRef} type="file" accept="image/*" style={{ display: 'none' }} onChange={(e) => void pickAvatarFile(e)} />
+            <label>昵称</label>
+            <input className="field" value={profileDraft.nickname} maxLength={24} onChange={(e) => setProfileDraft((p) => ({ ...p, nickname: e.target.value }))} placeholder="对方看到的名字" autoComplete="off" />
+            <p className="muted small" style={{ lineHeight: 1.7, marginTop: 10 }}>
+              头像与昵称只保存在本机，添加联系人时随公钥二维码点对点交换，不经任何服务器。
+            </p>
+            <div style={{ height: 16 }} />
+            <button className="btn primary" disabled={lockBusy} onClick={() => void saveProfileForm()}>{lockBusy ? '保存中…' : '保存'}</button>
+          </div>
+        </div>
+      )}
+
       {sheet === 'add' && (
         <div className="sheet-mask" onClick={() => setSheet(null)}>
           <div className="sheet" onClick={(e) => e.stopPropagation()}>
@@ -1006,9 +1106,9 @@ export default function App() {
           <div className="sheet" onClick={(e) => e.stopPropagation()} style={{ textAlign: 'center' }}>
             <div className="grabber" />
             <h3>我的公钥名片</h3>
-            <div className="qr-wrap"><QRCodeSVG value={identityQrPayload(identity, identity.shortDid)} size={208} level="M" /></div>
+            <div className="qr-wrap"><QRCodeSVG value={identityQrPayload(identity, profile.nickname || identity.shortDid, { nickname: profile.nickname || undefined, avatar: qrAvatarOf(profile.avatarQr, profile.avatar) })} size={208} level="M" /></div>
             <p className="muted small mono" style={{ wordBreak: 'break-all', marginTop: 14 }}>{identity.did}</p>
-            <p className="muted small">只包含公钥，不含助记词或私钥</p>
+            <p className="muted small">只包含公钥{profile.nickname ? '、昵称与头像' : ''}，不含助记词或私钥</p>
           </div>
         </div>
       )}
@@ -1093,7 +1193,7 @@ export default function App() {
       const contact = contactFromDid(did, name)
       void putContact(contact, identity.vaultKey).then(async () => {
         await reload(identity)
-        showToast(`已添加联系人 ${contact.alias}`, 'ok')
+        showToast(`已添加联系人 ${contactDisplayName(contact)}`, 'ok')
       })
     } catch (e) {
       showToast((e as Error).message, 'error')
