@@ -12,8 +12,8 @@ import {
   bindOutbox, burnMessages, changeLockPassword, clearPersistedIdentity, contactDisplayName, contactFromDid, contactFromQr, createBackup,
   createIdentity, emptyProfile, enqueueOutbox, fromB64, getDeviceAddr, getLockStatus, identityFingerprint, identityFromMnemonic, identityQrPayload,
   importBackup, listContacts, listMessages, loadPersistedIdentity, loadProfile, makeId, openMessage, parseTransferQr, passwordStrengthError,
-  persistIdentity, putContact, putMessage, qrAvatarOf, recordToStored, RelayTransport, saveProfile, sealMessage,
-  setBiometricEnabled, setLocalLock, toB64, toStored, transferQrPayload, unlockWithBiometric, unlockWithPassword,
+  persistIdentity, putContact, putMessage, qrAvatarOf, randomBytes, recordToStored, RelayTransport, saveProfile, sealMessage,
+  setBiometricEnabled, setLocalLock, toB64, toHex, toStored, transferQrPayload, unlockWithBiometric, unlockWithPassword,
   type Contact, type IdentityMaterial, type LockStatus, type Peer, type PlainMessage, type Profile, type TransferPairing,
   type StoredMessage, type Transport, type TransferMode,
 } from '@nexuschat/core'
@@ -68,6 +68,10 @@ export default function App() {
   const [profileDraft, setProfileDraft] = useState<Profile>(emptyProfile())
   const [profileOpen, setProfileOpen] = useState(false)
   const [progress, setProgress] = useState(0)
+  /** 迁移页角色前置：进入内容前先选角色，不在同页并列两套流程 */
+  const [xferRole, setXferRole] = useState<'choose' | 'recv' | 'send'>('choose')
+  /** 配对码动态轮换 nonce：码面定时更新、截屏即过期，不参与解析端校验 */
+  const [qrNonce, setQrNonce] = useState(() => toHex(randomBytes(4)))
 
   const transport = useRef<Transport | null>(null)
   const identityRef = useRef<IdentityMaterial | null>(null)
@@ -214,6 +218,13 @@ export default function App() {
   useEffect(() => {
     if (identity) void getLockStatus().then(setLockStatus)
   }, [identity])
+
+  // 迁移配对码动态轮换：码面定时更新，截屏即过期
+  useEffect(() => {
+    if (screen !== 'transfer' || xferRole !== 'recv') return
+    const timer = setInterval(() => setQrNonce(toHex(randomBytes(4))), 9000)
+    return () => clearInterval(timer)
+  }, [screen, xferRole])
 
   async function submitUnlock() {
     if (lockBusy || !unlockPass) return
@@ -811,11 +822,11 @@ export default function App() {
               )}
 
               <Text style={styles.section}>数据与传输</Text>
-              <TouchableOpacity style={styles.card} onPress={() => { setPair(null); setProgress(0); setScreen('transfer') }}>
+              <TouchableOpacity style={styles.card} onPress={() => { setXferRole('choose'); setPair(null); setProgress(0); setScreen('transfer') }}>
                 <View style={styles.rowBetween}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.title}>聊天记录迁移</Text>
-                    <Text style={styles.muted}>新设备展示配对码 · 旧设备识别后自动传</Text>
+                    <Text style={styles.muted}>先选角色 · 新设备展示配对码 · 旧设备识别后自动传</Text>
                   </View>
                   <Text style={styles.link}>›</Text>
                 </View>
@@ -827,7 +838,7 @@ export default function App() {
           )}
           {screen === 'backup' && (
             <>
-              <TouchableOpacity onPress={() => setScreen('transfer')}><Text style={styles.link}>‹ 聊天记录迁移</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => { setXferRole('choose'); setScreen('transfer') }}><Text style={styles.link}>‹ 聊天记录迁移</Text></TouchableOpacity>
               <Text style={styles.h2}>备份文件</Text>
               <Text style={styles.section}>本机数据</Text>
               <View style={styles.card}>
@@ -841,72 +852,105 @@ export default function App() {
           )}
           {screen === 'transfer' && (
             <>
-              <TouchableOpacity onPress={() => setScreen('me')}><Text style={styles.link}>‹ 我的</Text></TouchableOpacity>
-              <Text style={styles.h2}>聊天记录迁移</Text>
-              <Text style={styles.muted}>两台设备各做一步 · 不经任何服务器</Text>
-              <Text style={styles.section}>接收 · 新设备展示此码（第 1 步）</Text>
-              <View style={styles.card}>
-                <Text style={styles.muted}>把这台设备当作新设备时，让旧设备识别下面的配对码。</Text>
-                <View style={{ alignItems: 'center', marginVertical: 10 }}>
-                  <QrView value={devAddr && identity ? transferQrPayload(identity, `设备-${devAddr.slice(-6).toUpperCase()}`, devAddr) : 'nexuschat'} size={196} />
-                </View>
-                <View style={styles.rowBetween}>
-                  <Text style={styles.tiny}>配对码仅本次运行有效 · 不含密钥</Text>
-                  <TouchableOpacity onPress={() => copyText(devAddr && identity ? transferQrPayload(identity, `设备-${devAddr.slice(-6).toUpperCase()}`, devAddr) : '', '配对码')}>
-                    <Text style={styles.link}>复制</Text>
-                  </TouchableOpacity>
-                </View>
+              <TouchableOpacity onPress={() => { setXferRole('choose'); setPair(null); setScreen('me') }}><Text style={styles.link}>‹ 我的</Text></TouchableOpacity>
+              <View style={styles.rowBetween}>
+                <Text style={styles.h2}>聊天记录迁移</Text>
+                {xferRole !== 'choose' && (
+                  <TouchableOpacity onPress={() => { setXferRole('choose'); setPair(null) }}><Text style={styles.link}>换角色</Text></TouchableOpacity>
+                )}
               </View>
-              <Text style={styles.section}>发送 · 旧设备识别（第 2 步）</Text>
-              <View style={styles.card}>
-                <Text style={styles.muted}>把这台设备当作旧设备时，粘贴新设备上的配对码内容，确认后自动传输。</Text>
-                {pair ? (
-                  <View style={{ marginTop: 10 }}>
+              <Text style={styles.muted}>{xferRole === 'choose' ? '先选择这台设备的角色' : xferRole === 'recv' ? '新设备 · 接收聊天记录' : '旧设备 · 发送聊天记录'}</Text>
+              {xferRole === 'choose' && (
+                <>
+                  <Text style={styles.section}>这台设备是——</Text>
+                  <TouchableOpacity style={styles.card} onPress={() => setXferRole('recv')}>
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.title}>这是新设备 · 接收</Text>
+                      <Text style={styles.link}>展示配对码</Text>
+                    </View>
+                    <Text style={styles.muted}>把旧设备的聊天记录接收过来。下一步展示配对码，用旧设备识别。</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.card} onPress={() => setXferRole('send')}>
+                    <View style={styles.rowBetween}>
+                      <Text style={styles.title}>这是旧设备 · 发送</Text>
+                      <Text style={styles.link}>识别配对码</Text>
+                    </View>
+                    <Text style={styles.muted}>把聊天记录传到新设备。下一步识别新设备上的配对码。</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.card} onPress={() => setScreen('backup')}>
                     <View style={styles.rowBetween}>
                       <View style={{ flex: 1 }}>
-                        <Text style={styles.title}>{pair.name}</Text>
-                        <Text style={styles.muted}>{pair.did.slice(0, 26)}…</Text>
+                        <Text style={styles.title}>备份文件</Text>
+                        <Text style={styles.muted}>没有第二台设备时，用加密文件迁移</Text>
                       </View>
-                      <Text style={styles.link}>{peers.some((p) => p.addr === pair.addr) ? '已上线' : '等待上线…'}</Text>
+                      <Text style={styles.link}>›</Text>
                     </View>
-                    <TouchableOpacity
-                      style={styles.primary}
-                      disabled={!peers.some((p) => p.addr === pair.addr) || busy}
-                      onPress={() => Alert.alert('发送到「' + pair.name + '」', `将把本机 ${messages.length} 条聊天记录加密直传到对方设备，对方收到后自动导入。`, [
-                        { text: '取消', style: 'cancel' },
-                        { text: '确认发送', onPress: () => void sendBackup() },
-                      ])}
-                    >
-                      <Text style={styles.primaryText}>{busy ? '传输中…' : `发送 ${messages.length} 条聊天记录`}</Text>
+                  </TouchableOpacity>
+                </>
+              )}
+              {xferRole === 'recv' && (
+                <View style={styles.card}>
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.title}>等待旧设备识别…</Text>
+                    <Text style={styles.link}>配对码自动更新</Text>
+                  </View>
+                  <Text style={styles.muted}>在旧设备上打开「聊天记录迁移 → 这是旧设备」，识别下面的码。</Text>
+                  <View style={{ alignItems: 'center', marginVertical: 10 }}>
+                    <QrView key={qrNonce} value={devAddr && identity ? transferQrPayload(identity, `设备-${devAddr.slice(-6).toUpperCase()}`, devAddr, qrNonce) : 'nexuschat'} size={196} />
+                  </View>
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.tiny}>仅本次运行有效 · 不含密钥</Text>
+                    <TouchableOpacity onPress={() => copyText(devAddr && identity ? transferQrPayload(identity, `设备-${devAddr.slice(-6).toUpperCase()}`, devAddr, qrNonce) : '', '配对码')}>
+                      <Text style={styles.link}>复制</Text>
                     </TouchableOpacity>
-                    <TouchableOpacity style={styles.btn} onPress={() => setPair(null)}><Text style={styles.btnText}>重新识别</Text></TouchableOpacity>
                   </View>
-                ) : (
-                  <>
-                    <TextInput style={styles.input} value={pairInput} onChangeText={setPairInput} placeholder="粘贴新设备的配对码内容" placeholderTextColor="#9e9587" multiline />
-                    <TouchableOpacity style={styles.primary} disabled={!pairInput.trim()} onPress={recognizePairing}>
-                      <Text style={styles.primaryText}>识别配对码</Text>
-                    </TouchableOpacity>
-                  </>
-                )}
-                {busy || progress > 0 ? (
-                  <View style={{ marginTop: 10 }}>
-                    <Text style={styles.tiny}>传输进度 {Math.round(progress * 100)}%</Text>
-                    <View style={styles.progress}><View style={[styles.progressFill, { width: `${progress * 100}%` }]} /></View>
-                  </View>
-                ) : null}
-                {log.map((line, i) => <Text key={i} style={styles.tiny}>{line}</Text>)}
-              </View>
-              <Text style={styles.section}>备份文件</Text>
-              <TouchableOpacity style={styles.card} onPress={() => setScreen('backup')}>
-                <View style={styles.rowBetween}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.title}>使用备份文件迁移</Text>
-                    <Text style={styles.muted}>没有第二台设备时，用加密文件迁移</Text>
-                  </View>
-                  <Text style={styles.link}>›</Text>
                 </View>
-              </TouchableOpacity>
+              )}
+              {xferRole === 'send' && (
+                <View style={styles.card}>
+                  <View style={styles.rowBetween}>
+                    <Text style={styles.title}>识别新设备的配对码</Text>
+                    <Text style={styles.link}>自动传输</Text>
+                  </View>
+                  <Text style={styles.muted}>在新设备上打开「聊天记录迁移 → 这是新设备」，识别它展示的配对码，确认后自动传输。</Text>
+                  {pair ? (
+                    <View style={{ marginTop: 10 }}>
+                      <View style={styles.rowBetween}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.title}>{pair.name}</Text>
+                          <Text style={styles.muted}>{pair.did.slice(0, 26)}…</Text>
+                        </View>
+                        <Text style={styles.link}>{peers.some((p) => p.addr === pair.addr) ? '已上线' : '等待上线…'}</Text>
+                      </View>
+                      <TouchableOpacity
+                        style={styles.primary}
+                        disabled={!peers.some((p) => p.addr === pair.addr) || busy}
+                        onPress={() => Alert.alert('发送到「' + pair.name + '」', `将把本机 ${messages.length} 条聊天记录加密直传到对方设备，对方收到后自动导入。`, [
+                          { text: '取消', style: 'cancel' },
+                          { text: '确认发送', onPress: () => void sendBackup() },
+                        ])}
+                      >
+                        <Text style={styles.primaryText}>{busy ? '传输中…' : `发送 ${messages.length} 条聊天记录`}</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={styles.btn} onPress={() => setPair(null)}><Text style={styles.btnText}>重新识别</Text></TouchableOpacity>
+                    </View>
+                  ) : (
+                    <>
+                      <TextInput style={styles.input} value={pairInput} onChangeText={setPairInput} placeholder="粘贴新设备的配对码内容" placeholderTextColor="#9e9587" multiline />
+                      <TouchableOpacity style={styles.primary} disabled={!pairInput.trim()} onPress={recognizePairing}>
+                        <Text style={styles.primaryText}>识别配对码</Text>
+                      </TouchableOpacity>
+                    </>
+                  )}
+                  {busy || progress > 0 ? (
+                    <View style={{ marginTop: 10 }}>
+                      <Text style={styles.tiny}>传输进度 {Math.round(progress * 100)}%</Text>
+                      <View style={styles.progress}><View style={[styles.progressFill, { width: `${progress * 100}%` }]} /></View>
+                    </View>
+                  ) : null}
+                  {log.map((line, i) => <Text key={i} style={styles.tiny}>{line}</Text>)}
+                </View>
+              )}
             </>
           )}
         </ScrollView>

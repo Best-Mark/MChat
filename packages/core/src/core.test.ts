@@ -340,6 +340,11 @@ describe('设备迁移配对与同身份设备传输', () => {
     const id2 = await getDeviceId()
     expect(id1).toBe(id2)
     expect(id1).toHaveLength(16)
+    // 动态码：nonce 轮换 → 码面变化，解析结果不变
+    const p1 = transferQrPayload(me, '新设备-01', 'dev-1234', 'aaaa1111')
+    const p2 = transferQrPayload(me, '新设备-01', 'dev-1234', 'bbbb2222')
+    expect(p1).not.toBe(p2)
+    expect(parseTransferQr(p1)).toEqual(parseTransferQr(p2))
     // 会话地址 = 安装标识 + 会话盐：同会话稳定、不等于裸安装标识
     const addr = await getDeviceAddr()
     expect(await getDeviceAddr()).toBe(addr)

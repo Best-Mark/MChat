@@ -87,10 +87,12 @@ export default function App() {
   const [sheet, setSheet] = useState<'add' | 'qr' | 'logout' | 'media' | 'lock' | 'profile' | 'identity' | 'xfer' | null>(null)
   const [didInput, setDidInput] = useState('')
   const [aliasInput, setAliasInput] = useState('')
-  /** 设备迁移：本机会话地址 + 扫到的新设备配对 */
+  /** 设备迁移：本机会话地址 + 扫到的新设备配对；进入前先选角色 */
   const [devAddr, setDevAddr] = useState('')
   const [pair, setPair] = useState<TransferPairing | null>(null)
   const [scanOpen, setScanOpen] = useState(false)
+  const [xferRole, setXferRole] = useState<'choose' | 'recv' | 'send'>('choose')
+  const [qrNonce, setQrNonce] = useState(() => toHex(randomBytes(4)))
   const [progress, setProgress] = useState(0)
   const [transferId, setTransferId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -295,6 +297,13 @@ export default function App() {
     document.documentElement.dataset.theme = theme
     localStorage.setItem('nexuschat.theme', theme)
   }, [theme])
+
+  // 迁移配对码动态轮换：码面定时更新，截屏即过期
+  useEffect(() => {
+    if (subView !== 'transfer' || xferRole !== 'recv') return
+    const timer = window.setInterval(() => setQrNonce(toHex(randomBytes(4))), 9000)
+    return () => window.clearInterval(timer)
+  }, [subView, xferRole])
 
   // 新消息自动滚到底部
   useEffect(() => {
@@ -868,81 +877,107 @@ export default function App() {
       ) : subView === 'transfer' ? (
         <div className="content">
           <div className="chat-head">
-            <button className="icon-btn" onClick={() => { setSubView(null); setPair(null) }}>‹</button>
+            <button className="icon-btn" onClick={() => { setSubView(null); setPair(null); setXferRole('choose') }}>‹</button>
             <div className="grow">
               <div className="title-line">聊天记录迁移</div>
-              <div className="sub-line">两台设备各做一步 · 不经任何服务器</div>
+              <div className="sub-line">{xferRole === 'choose' ? '先选择这台设备的角色' : xferRole === 'recv' ? '新设备 · 接收聊天记录' : '旧设备 · 发送聊天记录'}</div>
             </div>
+            {xferRole !== 'choose' && (
+              <button className="btn slim" onClick={() => { setXferRole('choose'); setPair(null) }}>换角色</button>
+            )}
           </div>
-          <div className="card">
-            <div className="row between">
-              <div className="title-line">接收 · 新设备展示此码</div>
-              <span className="chip">第 1 步</span>
-            </div>
-            <p className="muted small" style={{ lineHeight: 1.7 }}>把这台设备当作新设备时，让旧设备扫描下面的配对码。</p>
-            <div className="qr-wrap" style={{ margin: '12px auto 10px', display: 'table' }}>
-              <QRCodeSVG value={devAddr && identity ? transferQrPayload(identity, `设备-${devAddr.slice(-6).toUpperCase()}`, devAddr) : 'nexuschat'} size={196} level="M" />
-            </div>
-            <div className="row between">
-              <span className="small muted ellipsis">配对码仅本次运行有效 · 不含密钥</span>
-              <button className="btn slim" onClick={() => copyText(devAddr && identity ? transferQrPayload(identity, `设备-${devAddr.slice(-6).toUpperCase()}`, devAddr) : '', '配对码')}>复制</button>
-            </div>
-          </div>
-          <div className="card">
-            <div className="row between">
-              <div className="title-line">发送 · 旧设备扫码</div>
-              <span className="chip">第 2 步</span>
-            </div>
-            <p className="muted small" style={{ lineHeight: 1.7 }}>把这台设备当作旧设备时，扫描新设备上的配对码，确认后自动传输。</p>
-            {pair ? (
-              <div style={{ marginTop: 10 }}>
+          {xferRole === 'choose' && (
+            <>
+              <div className="section-title">这台设备是——</div>
+              <button className="card role-card" onClick={() => setXferRole('recv')}>
+                <div className="row between">
+                  <div className="title-line">这是新设备 · 接收</div>
+                  <span className="chip">展示配对码</span>
+                </div>
+                <p className="muted small" style={{ lineHeight: 1.7, marginBottom: 0 }}>把旧设备的聊天记录接收过来。下一步展示配对码，用旧设备扫描。</p>
+              </button>
+              <button className="card role-card" onClick={() => setXferRole('send')}>
+                <div className="row between">
+                  <div className="title-line">这是旧设备 · 发送</div>
+                  <span className="chip">扫描配对码</span>
+                </div>
+                <p className="muted small" style={{ lineHeight: 1.7, marginBottom: 0 }}>把聊天记录传到新设备。下一步扫描新设备上的配对码。</p>
+              </button>
+              <div className="card">
                 <div className="row between">
                   <div className="grow">
-                    <div className="title-line">{pair.name}</div>
-                    <div className="sub-line mono ellipsis">{pair.did.slice(0, 30)}…</div>
+                    <div className="title-line">备份文件</div>
+                    <div className="sub-line">没有第二台设备时，用加密文件迁移</div>
                   </div>
-                  {peers.some((p) => p.addr === pair.addr)
-                    ? <span className="chip">已上线</span>
-                    : <span className="chip warn">等待上线…</span>}
-                </div>
-                <button
-                  className="btn primary"
-                  style={{ marginTop: 12 }}
-                  disabled={!peers.some((p) => p.addr === pair.addr) || busy}
-                  onClick={() => setSheet('xfer')}
-                >{busy ? '传输中…' : `发送 ${messages.length} 条聊天记录`}</button>
-                <div style={{ height: 8 }} />
-                <button className="btn" onClick={() => setPair(null)}>重新识别</button>
-              </div>
-            ) : (
-              <button className="btn primary" style={{ marginTop: 10 }} onClick={() => setScanOpen(true)}>扫描 / 粘贴配对码</button>
-            )}
-            {transferId && (
-              <div style={{ marginTop: 12 }}>
-                <div className="row between small"><span>传输进度 {Math.round(progress * 100)}%</span><span className="muted">直传</span></div>
-                <div className="progress"><i style={{ width: `${progress * 100}%` }} /></div>
-                <div className="row">
-                  <button className="btn slim" onClick={() => transport.current?.pause(transferId)}>暂停</button>
-                  <button className="btn slim primary" onClick={() => transport.current?.resume(transferId)}>继续</button>
-                  <button className="btn slim danger" onClick={() => { transport.current?.cancel(transferId, pair?.addr ?? ''); setTransferId(null); setBusy(false) }}>取消</button>
+                  <button className="btn slim" onClick={() => setSubView('backup')}>使用备份文件</button>
                 </div>
               </div>
-            )}
-            {log.length > 0 && (
-              <div style={{ marginTop: 12 }}>
-                {log.map((l, i) => <div className="small muted" key={i}>{l}</div>)}
+            </>
+          )}
+          {xferRole === 'recv' && (
+            <div className="card">
+              <div className="row between">
+                <div className="title-line">等待旧设备扫描…</div>
+                <span className="chip">配对码自动更新</span>
               </div>
-            )}
-          </div>
-          <div className="card">
-            <div className="row between">
-              <div className="grow">
-                <div className="title-line">备份文件</div>
-                <div className="sub-line">没有第二台设备时，用加密文件迁移</div>
+              <p className="muted small" style={{ lineHeight: 1.7 }}>在旧设备上打开「聊天记录迁移 → 这是旧设备」，扫描下面的码。</p>
+              <div className="qr-wrap qr-live" key={qrNonce} style={{ margin: '12px auto 10px', display: 'table' }}>
+                <QRCodeSVG value={devAddr && identity ? transferQrPayload(identity, `设备-${devAddr.slice(-6).toUpperCase()}`, devAddr, qrNonce) : 'nexuschat'} size={196} level="M" />
               </div>
-              <button className="btn slim" onClick={() => setSubView('backup')}>使用备份文件</button>
+              <div className="row between">
+                <span className="small muted ellipsis">仅本次运行有效 · 不含密钥</span>
+                <button className="btn slim" onClick={() => copyText(devAddr && identity ? transferQrPayload(identity, `设备-${devAddr.slice(-6).toUpperCase()}`, devAddr, qrNonce) : '', '配对码')}>复制</button>
+              </div>
             </div>
-          </div>
+          )}
+          {xferRole === 'send' && (
+            <div className="card">
+              <div className="row between">
+                <div className="title-line">扫描新设备的配对码</div>
+                <span className="chip">自动传输</span>
+              </div>
+              <p className="muted small" style={{ lineHeight: 1.7 }}>在新设备上打开「聊天记录迁移 → 这是新设备」，扫描它展示的配对码，确认后自动传输。</p>
+              {pair ? (
+                <div style={{ marginTop: 10 }}>
+                  <div className="row between">
+                    <div className="grow">
+                      <div className="title-line">{pair.name}</div>
+                      <div className="sub-line mono ellipsis">{pair.did.slice(0, 30)}…</div>
+                    </div>
+                    {peers.some((p) => p.addr === pair.addr)
+                      ? <span className="chip">已上线</span>
+                      : <span className="chip warn">等待上线…</span>}
+                  </div>
+                  <button
+                    className="btn primary"
+                    style={{ marginTop: 12 }}
+                    disabled={!peers.some((p) => p.addr === pair.addr) || busy}
+                    onClick={() => setSheet('xfer')}
+                  >{busy ? '传输中…' : `发送 ${messages.length} 条聊天记录`}</button>
+                  <div style={{ height: 8 }} />
+                  <button className="btn" onClick={() => setPair(null)}>重新识别</button>
+                </div>
+              ) : (
+                <button className="btn primary" style={{ marginTop: 10 }} onClick={() => setScanOpen(true)}>扫描 / 粘贴配对码</button>
+              )}
+              {transferId && (
+                <div style={{ marginTop: 12 }}>
+                  <div className="row between small"><span>传输进度 {Math.round(progress * 100)}%</span><span className="muted">直传</span></div>
+                  <div className="progress"><i style={{ width: `${progress * 100}%` }} /></div>
+                  <div className="row">
+                    <button className="btn slim" onClick={() => transport.current?.pause(transferId)}>暂停</button>
+                    <button className="btn slim primary" onClick={() => transport.current?.resume(transferId)}>继续</button>
+                    <button className="btn slim danger" onClick={() => { transport.current?.cancel(transferId, pair?.addr ?? ''); setTransferId(null); setBusy(false) }}>取消</button>
+                  </div>
+                </div>
+              )}
+              {log.length > 0 && (
+                <div style={{ marginTop: 12 }}>
+                  {log.map((l, i) => <div className="small muted" key={i}>{l}</div>)}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       ) : (
         <div className="content">
@@ -1061,7 +1096,7 @@ export default function App() {
               </div>
 
               <div className="section-title">数据与传输</div>
-              <button className="list-item" onClick={() => { setSubView('transfer'); setPair(null); setProgress(0) }}>
+              <button className="list-item" onClick={() => { setSubView('transfer'); setXferRole('choose'); setPair(null); setProgress(0) }}>
                 <div className="grow">
                   <div className="title-line">聊天记录迁移</div>
                   <div className="sub-line">新设备展示配对码 · 旧设备扫码自动传</div>

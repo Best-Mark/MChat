@@ -120,8 +120,9 @@ export function contactDisplayName(c: { did: string; alias?: string; nickname?: 
 /**
  * 设备迁移配对码：新设备展示、旧设备识别，确定对端后直传聊天记录。
  * 只含 DID、设备名与设备地址（公开信息），不含任何密钥。
+ * nonce 让码面定时轮换（动态码，截屏即过期）；解析端不依赖 nonce。
  */
-export function transferQrPayload(identity: IdentityMaterial, deviceName: string, devId: string): string {
+export function transferQrPayload(identity: IdentityMaterial, deviceName: string, devId: string, nonce?: string): string {
   return JSON.stringify({
     app: 'nexuschat',
     v: 1,
@@ -129,6 +130,8 @@ export function transferQrPayload(identity: IdentityMaterial, deviceName: string
     did: identity.did,
     name: deviceName.slice(0, 32),
     addr: devId,
+    n: nonce ? nonce.slice(0, 16) : undefined,
+    ts: Date.now(),
   })
 }
 

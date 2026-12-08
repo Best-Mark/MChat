@@ -151,6 +151,13 @@ a { color: var(--accent); }
 .btn.slim { padding: 9px 12px; width: auto; font-size: 13px; border-radius: 11px; }
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 
+button.card {
+  display: block; width: 100%; text-align: left; cursor: pointer; font: inherit; color: inherit;
+  transition: transform .12s, border-color .18s, background .18s;
+}
+button.card:hover { transform: translateY(-1px); border-color: rgba(201,164,104,.45); }
+button.card:active { transform: scale(.985); }
+
 .field {
   width: 100%; border: 1px solid var(--line); background: var(--field-bg);
   border-radius: 14px; padding: 12px 14px; outline: none; font-size: 14px;
@@ -243,6 +250,8 @@ label { font-size: 12px; color: var(--muted); display: block; margin: 10px 0 6px
 .progress > i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .18s; }
 .divider { height: 1px; background: var(--line); margin: 16px 0; }
 .qr-wrap { background: #fff; padding: 12px; border-radius: 16px; display: inline-flex; }
+.qr-live { animation: qrFade .45s ease; }
+@keyframes qrFade { from { opacity: 0; transform: scale(.97); } }
 .scan-frame {
   background: #0c0a08; border: 1px solid var(--line); border-radius: 16px; overflow: hidden;
   aspect-ratio: 4 / 3; display: grid; place-items: center; margin-bottom: 12px;
