@@ -8,6 +8,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 SITE_ROOT="${SITE_ROOT:-$PWD}"
 
+# 宝塔计划任务/终端以 root 运行而仓库目录属主是 www 时，git 会报 dubious ownership。
+# 包一层 git 逐次注入 safe.directory（仅本进程生效，不改全局配置，重复执行无副作用）。
+git() { command git -c safe.directory="$PWD" "$@"; }
+
 git fetch -q origin
 if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] \
   && [ -f "${SITE_ROOT}/index.html" ] && [ -d "${SITE_ROOT}/assets" ]; then

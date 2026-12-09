@@ -61,6 +61,8 @@ Android 模拟器若无法连接 `ws://localhost:8787`，把 `apps/mobile/src/co
 **一次性安装**（宝塔建站后，站点目录已存在、含默认 index.html 也不影响）：
 
 ```bash
+# 宝塔终端/计划任务以 root 运行，而站点目录属主是 www，git 会报 dubious ownership，先加白名单
+git config --global --add safe.directory /www/wwwroot/mapp.7zan.com
 cd /www/wwwroot/mapp.7zan.com
 git init
 git remote add origin https://github.com/Best-Mark/MChat.git
