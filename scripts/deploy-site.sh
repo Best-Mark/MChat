@@ -15,7 +15,11 @@ cd "$(dirname "$0")/.."
 SITE_ROOT="${SITE_ROOT:-$PWD}"
 
 echo "==> 安装依赖"
-npm install --no-audit --no-fund
+# 国内镜像偶发缺包（如 @op-engineering/op-sqlite 被 npmmirror CDN 404），失败自动回退官方 registry 重试
+if ! npm install --no-audit --no-fund; then
+  echo "==> npm install 失败（镜像可能缺包），改用官方 registry 重试"
+  npm install --no-audit --no-fund --registry=https://registry.npmjs.org/
+fi
 
 echo "==> 构建 H5（core 类型检查 + vite build）"
 npm run build
