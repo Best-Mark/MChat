@@ -56,26 +56,26 @@ Android 模拟器若无法连接 `ws://localhost:8787`，把 `apps/mobile/src/co
 
 服务器要求：Node ≥ 20、git；跑 relay 另需 pm2。部署与更新一律走本仓库，不手工传文件。
 
-**目录说明**（两个目录，各司其职）：
-- **站点根目录** = `/www/wwwroot/mapp.7zan.com`（宝塔该站点的运行目录，nginx 对外服务的就是它）——构建产物 `apps/web/dist` 发布到这里，`SITE_ROOT` 默认即此；
-- **仓库目录** = `/www/nexuschat`（源码与构建，位置任意，与站点根分开）——**不要**把仓库克隆进站点根，否则源码/依赖会被公网直接下载。
+**目录模型（单目录）**：项目主目录 = 站点目录 = `/www/wwwroot/mapp.7zan.com`（宝塔该站点的运行目录，nginx 对外服务的就是它）。仓库直接克隆在这个目录，构建产物 `index.html`、`assets/` 发布到同目录根部；源码、依赖、仓库元数据通过 nginx 规则屏蔽（见下方配置），不会外泄。发布产物已列入 `.gitignore`，`git pull` 不冲突。
 
-**一次性安装**：
+**一次性安装**（宝塔建站后，站点目录已存在、含默认 index.html 也不影响）：
 
 ```bash
-cd /www
-git clone https://github.com/Best-Mark/MChat.git nexuschat
-cd nexuschat
+cd /www/wwwroot/mapp.7zan.com
+git init
+git remote add origin https://github.com/Best-Mark/MChat.git
+git fetch origin main
+git checkout -B main origin/main
 echo 'VITE_RELAY_URLS=wss://mapp.7zan.com/relay' > apps/web/.env.production
 bash scripts/deploy-site.sh
 ```
 
-`scripts/deploy-site.sh` 会安装依赖、构建 H5，并把 `apps/web/dist` 发布到站点根（默认 `/www/wwwroot/mapp.7zan.com`，可用 `SITE_ROOT=目录` 覆盖）。`.env.production` 不入库，`git pull` 不会动它。
+`scripts/deploy-site.sh` 会安装依赖、构建 H5（core 类型检查 + vite build），并把 `apps/web/dist` 的 `index.html`、`assets/` 发布到项目主目录根部。`.env.production` 不入库，`git pull` 不会动它。
 
 **以后更新（自动同步）**：代码推送 GitHub 后，在服务器执行一条命令即可拉取 + 构建 + 发布：
 
 ```bash
-bash /www/nexuschat/scripts/sync-site.sh
+bash /www/wwwroot/mapp.7zan.com/scripts/sync-site.sh
 ```
 
 `scripts/sync-site.sh` 会先 `git fetch` 对比远端：有更新才 `git pull` 并构建发布；无更新且站点已发布过则直接跳过（不浪费构建）。首次部署或想强制重建，直接跑 `scripts/deploy-site.sh`。
@@ -83,7 +83,7 @@ bash /www/nexuschat/scripts/sync-site.sh
 **全自动更新**：宝塔「计划任务」新建任务，执行周期选每 5 分钟，命令填：
 
 ```bash
-bash /www/nexuschat/scripts/sync-site.sh
+bash /www/wwwroot/mapp.7zan.com/scripts/sync-site.sh
 ```
 
 推送 GitHub 后 5 分钟内服务器自动同步上线，无需登录服务器。
@@ -91,14 +91,35 @@ bash /www/nexuschat/scripts/sync-site.sh
 **relay（跨设备消息必须）**：无状态、只按主题转发密文，不持久化、不认识账号。一次性：
 
 ```bash
-cd /www/nexuschat
+cd /www/wwwroot/mapp.7zan.com
 pm2 start scripts/dev-relay.mjs --name nexuschat-relay && pm2 save
 ```
 
-`deploy-site.sh`（含 `sync-site.sh` 自动同步触发的部署）检测到 pm2 托管的 `nexuschat-relay` 会随更新自动重启。nginx 站点配置（宝塔「网站 → 配置文件」）加 WebSocket 反代：
+`deploy-site.sh`（含 `sync-site.sh` 自动同步触发的部署）检测到 pm2 托管的 `nexuschat-relay` 会随更新自动重启。nginx 站点配置（宝塔「网站 → 配置文件」）加 WebSocket 反代与源码屏蔽：
 
 ```nginx
-location /relay {
+# 敏感目录/文件一律 404（源码、依赖、仓库元数据不外泄）
+location ^~ /. { return 404; }
+location ^~ /apps/ { return 404; }
+location ^~ /packages/ { return 404; }
+location ^~ /scripts/ { return 404; }
+location ^~ /src/ { return 404; }
+location ^~ /docs/ { return 404; }
+location ^~ /dist/ { return 404; }
+location ^~ /node_modules/ { return 404; }
+location = /package.json { return 404; }
+location = /package-lock.json { return 404; }
+location = /README.md { return 404; }
+
+# 构建产物、下载目录、证书校验正常放行
+location ^~ /.well-known/ { }
+location ^~ /assets/ { }
+location ^~ /downloads/ { }
+location = /index.html { }
+location = / { index index.html; }
+
+# relay WebSocket 反代
+location ^~ /relay {
   proxy_pass http://127.0.0.1:8787;
   proxy_http_version 1.1;
   proxy_set_header Upgrade $http_upgrade;
@@ -106,6 +127,8 @@ location /relay {
   proxy_read_timeout 3600s;
 }
 ```
+
+说明：前缀越长优先级越高，`/.well-known/` 会压过 `/.`，证书校验不受影响；`^~` 前缀会跳过宝塔模板里的 `js/css` 等正则放行规则，源码目录即使带 `.js` 后缀也拿不到。新增根级静态文件（如 favicon.ico）无需改配置即可访问。
 
 **HTTPS 必须**：摄像头扫码只在安全上下文可用，站点需签发证书并强制 HTTPS。仓库若为私有，在服务器生成 SSH 密钥并添加到 GitHub Deploy keys 后再 `git clone`。
 

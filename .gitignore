@@ -13,3 +13,11 @@ apps/mobile/.bundle-check/
 
 # Android 打包产物
 dist-apk/
+
+# 服务器部署产物（deploy-site.sh 发布到项目主目录根）与宝塔建站默认文件
+/index.html
+/assets/
+/downloads/
+/404.html
+/.user.ini
+/.htaccess
