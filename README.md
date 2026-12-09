@@ -52,6 +52,55 @@ npm run android -w @nexuschat/mobile
 
 Android 模拟器若无法连接 `ws://localhost:8787`，把 `apps/mobile/src/config.ts` 中的地址改为 `ws://10.0.2.2:8787`；真机改为电脑的局域网地址。
 
+## 服务器部署（宝塔面板 · 仓库安装 / 更新）
+
+服务器要求：Node ≥ 20、git；跑 relay 另需 pm2。部署与更新一律走本仓库，不手工传文件。
+
+**一次性安装**（域名与目录按实际替换）：
+
+```bash
+cd /www
+git clone https://github.com/Best-Mark/MChat.git nexuschat
+cd nexuschat
+echo 'VITE_RELAY_URLS=wss://mapp.7zan.com/relay' > apps/web/.env.production
+bash scripts/deploy-site.sh
+```
+
+`scripts/deploy-site.sh` 会安装依赖、构建 H5，并把 `apps/web/dist` 发布到站点目录（默认 `/www/wwwroot/mapp.7zan.com`，可用 `SITE_ROOT=目录` 覆盖）。`.env.production` 不入库，`git pull` 不会动它。
+
+**以后更新**：代码推送 GitHub 后，在服务器执行：
+
+```bash
+cd /www/nexuschat && git pull && bash scripts/deploy-site.sh
+```
+
+全自动更新：宝塔「计划任务」每 5 分钟执行：
+
+```bash
+cd /www/nexuschat && git fetch -q && [ "$(git rev-parse HEAD)" != "$(git rev-parse @{u})" ] && git pull -q && bash scripts/deploy-site.sh
+```
+
+**relay（跨设备消息必须）**：无状态、只按主题转发密文，不持久化、不认识账号。一次性：
+
+```bash
+cd /www/nexuschat
+pm2 start scripts/dev-relay.mjs --name nexuschat-relay && pm2 save
+```
+
+`deploy-site.sh` 检测到 pm2 托管的 `nexuschat-relay` 会随更新自动重启。nginx 站点配置（宝塔「网站 → 配置文件」）加 WebSocket 反代：
+
+```nginx
+location /relay {
+  proxy_pass http://127.0.0.1:8787;
+  proxy_http_version 1.1;
+  proxy_set_header Upgrade $http_upgrade;
+  proxy_set_header Connection "upgrade";
+  proxy_read_timeout 3600s;
+}
+```
+
+**HTTPS 必须**：摄像头扫码只在安全上下文可用，站点需签发证书并强制 HTTPS。仓库若为私有，在服务器生成 SSH 密钥并添加到 GitHub Deploy keys 后再 `git clone`。
+
 ## M1 已实现
 
 - 核心层平台适配：`setCryptoProvider` / `setSecureStore` / `setVaultDriver`，Web 用 Web Crypto/IndexedDB/localStorage，移动端用 quick-crypto/Keychain/SQLCipher。
