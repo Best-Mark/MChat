@@ -56,7 +56,11 @@ Android 模拟器若无法连接 `ws://localhost:8787`，把 `apps/mobile/src/co
 
 服务器要求：Node ≥ 20、git；跑 relay 另需 pm2。部署与更新一律走本仓库，不手工传文件。
 
-**一次性安装**（域名与目录按实际替换）：
+**目录说明**（两个目录，各司其职）：
+- **站点根目录** = `/www/wwwroot/mapp.7zan.com`（宝塔该站点的运行目录，nginx 对外服务的就是它）——构建产物 `apps/web/dist` 发布到这里，`SITE_ROOT` 默认即此；
+- **仓库目录** = `/www/nexuschat`（源码与构建，位置任意，与站点根分开）——**不要**把仓库克隆进站点根，否则源码/依赖会被公网直接下载。
+
+**一次性安装**：
 
 ```bash
 cd /www
@@ -66,19 +70,23 @@ echo 'VITE_RELAY_URLS=wss://mapp.7zan.com/relay' > apps/web/.env.production
 bash scripts/deploy-site.sh
 ```
 
-`scripts/deploy-site.sh` 会安装依赖、构建 H5，并把 `apps/web/dist` 发布到站点目录（默认 `/www/wwwroot/mapp.7zan.com`，可用 `SITE_ROOT=目录` 覆盖）。`.env.production` 不入库，`git pull` 不会动它。
+`scripts/deploy-site.sh` 会安装依赖、构建 H5，并把 `apps/web/dist` 发布到站点根（默认 `/www/wwwroot/mapp.7zan.com`，可用 `SITE_ROOT=目录` 覆盖）。`.env.production` 不入库，`git pull` 不会动它。
 
-**以后更新**：代码推送 GitHub 后，在服务器执行：
-
-```bash
-cd /www/nexuschat && git pull && bash scripts/deploy-site.sh
-```
-
-全自动更新：宝塔「计划任务」每 5 分钟执行：
+**以后更新（自动同步）**：代码推送 GitHub 后，在服务器执行一条命令即可拉取 + 构建 + 发布：
 
 ```bash
-cd /www/nexuschat && git fetch -q && [ "$(git rev-parse HEAD)" != "$(git rev-parse @{u})" ] && git pull -q && bash scripts/deploy-site.sh
+bash /www/nexuschat/scripts/sync-site.sh
 ```
+
+`scripts/sync-site.sh` 会先 `git fetch` 对比远端：有更新才 `git pull` 并构建发布；无更新且站点已发布过则直接跳过（不浪费构建）。首次部署或想强制重建，直接跑 `scripts/deploy-site.sh`。
+
+**全自动更新**：宝塔「计划任务」新建任务，执行周期选每 5 分钟，命令填：
+
+```bash
+bash /www/nexuschat/scripts/sync-site.sh
+```
+
+推送 GitHub 后 5 分钟内服务器自动同步上线，无需登录服务器。
 
 **relay（跨设备消息必须）**：无状态、只按主题转发密文，不持久化、不认识账号。一次性：
 
@@ -87,7 +95,7 @@ cd /www/nexuschat
 pm2 start scripts/dev-relay.mjs --name nexuschat-relay && pm2 save
 ```
 
-`deploy-site.sh` 检测到 pm2 托管的 `nexuschat-relay` 会随更新自动重启。nginx 站点配置（宝塔「网站 → 配置文件」）加 WebSocket 反代：
+`deploy-site.sh`（含 `sync-site.sh` 自动同步触发的部署）检测到 pm2 托管的 `nexuschat-relay` 会随更新自动重启。nginx 站点配置（宝塔「网站 → 配置文件」）加 WebSocket 反代：
 
 ```nginx
 location /relay {
