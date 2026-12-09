@@ -15,8 +15,14 @@ cd "$(dirname "$0")/.."
 SITE_ROOT="${SITE_ROOT:-$PWD}"
 
 echo "==> 安装依赖"
-# 国内镜像偶发缺包（如 @op-engineering/op-sqlite 被 npmmirror CDN 404），失败自动回退官方 registry 重试
-if ! npm install --no-audit --no-fund; then
+# 服务器只构建 H5：优先只装 core + web + 根依赖（ws 等），跳过 mobile 原生依赖——
+# op-sqlite 等包体积巨大且 npmmirror 常年缺包 404，而 H5 构建根本用不到。
+# 工作区安装在个别 npm 版本上有 bug，失败则回退全量安装；镜像缺包再回退官方 registry。
+if npm install --no-audit --no-fund --include-workspace-root --workspace=@nexuschat/core --workspace=@nexuschat/web; then
+  echo "==> 依赖就绪（web 构建所需）"
+elif npm install --no-audit --no-fund; then
+  echo "==> 依赖就绪（全量）"
+else
   echo "==> npm install 失败（镜像可能缺包），改用官方 registry 重试"
   npm install --no-audit --no-fund --registry=https://registry.npmjs.org/
 fi
