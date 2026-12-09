@@ -46,6 +46,24 @@ const TABS: { id: Tab; icon: string; label: string }[] = [
 
 const timeOf = (ts: number) => new Date(ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 
+/** 识别扫码/粘贴内容，自动分流：联系人名片 → 迁移配对码 → 裸 DID */
+function parseScanText(text: string): { kind: 'contact'; contact: Contact } | { kind: 'xfer'; pair: TransferPairing } {
+  const t = text.trim()
+  if (t.startsWith('{')) {
+    try {
+      return { kind: 'contact', contact: contactFromQr(t) }
+    } catch { /* 按迁移配对码继续试 */ }
+  }
+  try {
+    return { kind: 'xfer', pair: parseTransferQr(t) }
+  } catch { /* 按裸 DID 继续试 */ }
+  try {
+    return { kind: 'contact', contact: contactFromDid(t) }
+  } catch {
+    throw new Error('无法识别：不是 NexusChat 联系人名片或设备迁移配对码')
+  }
+}
+
 const fmtVoice = (ms: number) => {
   const s = Math.max(1, Math.round(ms / 1000))
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
@@ -91,7 +109,7 @@ export default function App() {
   /** 设备迁移：本机会话地址 + 扫到的新设备配对；进入前先选角色 */
   const [devAddr, setDevAddr] = useState('')
   const [pair, setPair] = useState<TransferPairing | null>(null)
-  const [scanOpen, setScanOpen] = useState(false)
+  const [scanOpen, setScanOpen] = useState<'add' | 'xfer' | null>(null)
   const [xferRole, setXferRole] = useState<'choose' | 'recv' | 'send'>('choose')
   const [qrNonce, setQrNonce] = useState(() => toHex(randomBytes(4)))
   const [progress, setProgress] = useState(0)
@@ -570,7 +588,8 @@ export default function App() {
   function addContact() {
     if (!identity) return
     try {
-      const contact = didInput.trim().startsWith('{') ? contactFromQr(didInput.trim()) : contactFromDid(didInput.trim(), aliasInput || undefined)
+      const parsed = didInput.trim().startsWith('{') ? contactFromQr(didInput.trim()) : contactFromDid(didInput.trim())
+      const contact = aliasInput.trim() ? { ...parsed, alias: aliasInput.trim() } : parsed
       if (contact.did === identity.did) throw new Error('不能添加自己为联系人')
       void putContact(contact, identity.vaultKey).then(async () => {
         await reload(identity)
@@ -638,11 +657,31 @@ export default function App() {
   /** 扫描/粘贴新设备的配对码：确定对端后自动等待上线 */
   function onScanResult(text: string) {
     try {
-      const parsed = parseTransferQr(text)
-      if (parsed.addr === devAddr) throw new Error('这是本设备的配对码')
-      setPair(parsed)
-      setScanOpen(false)
-      showToast(`已识别 ${parsed.name}`, 'ok')
+      const hit = parseScanText(text)
+      if (hit.kind !== 'xfer') {
+        showToast('这是联系人名片，请在联系人页「通过公钥 / 二维码添加」里使用', 'error')
+        return
+      }
+      if (hit.pair.addr === devAddr) throw new Error('这是本设备的配对码')
+      setPair(hit.pair)
+      setScanOpen(null)
+      showToast(`已识别 ${hit.pair.name}`, 'ok')
+    } catch (e) {
+      showToast((e as Error).message, 'error')
+    }
+  }
+
+  /** 添加联系人弹层里的扫码/粘贴结果：名片回填表单，迁移码引导去迁移 */
+  function onAddScanResult(text: string) {
+    try {
+      const hit = parseScanText(text)
+      if (hit.kind === 'xfer') {
+        showToast('这是设备迁移配对码，请在「聊天记录迁移」里使用', 'error')
+        return
+      }
+      setDidInput(text.trim())
+      setScanOpen(null)
+      showToast(`已识别 ${contactDisplayName(hit.contact)}`, 'ok')
     } catch (e) {
       showToast((e as Error).message, 'error')
     }
@@ -965,7 +1004,7 @@ export default function App() {
                   <button className="btn" onClick={() => setPair(null)}>重新识别</button>
                 </div>
               ) : (
-                <button className="btn primary" style={{ marginTop: 10 }} onClick={() => setScanOpen(true)}>扫描 / 粘贴配对码</button>
+                <button className="btn primary" style={{ marginTop: 10 }} onClick={() => setScanOpen('xfer')}>扫描 / 粘贴配对码</button>
               )}
               {transferId && (
                 <div style={{ marginTop: 12 }}>
@@ -1157,10 +1196,6 @@ export default function App() {
         </div>
       )}
 
-      {scanOpen && (
-        <QrScanner onResult={onScanResult} onClose={() => setScanOpen(false)} />
-      )}
-
       {sheet === 'identity' && (
         <div className="sheet-mask" onClick={() => setSheet(null)}>
           <div className="sheet" onClick={(e) => e.stopPropagation()}>
@@ -1203,7 +1238,9 @@ export default function App() {
           <div className="sheet" onClick={(e) => e.stopPropagation()}>
             <div className="grabber" />
             <h3>添加联系人</h3>
-            <p className="muted small">粘贴对方的完整 DID，或对方二维码中的文本。不会读取手机通讯录。</p>
+            <p className="muted small">扫描或粘贴对方的公钥名片二维码，也可以直接粘贴完整 DID。不会读取手机通讯录。</p>
+            <button className="btn" onClick={() => setScanOpen('add')}>扫描对方的二维码</button>
+            <div style={{ height: 12 }} />
             <label>公钥 / 二维码内容</label>
             <textarea className="field mono" value={didInput} onChange={(e) => setDidInput(e.target.value)} placeholder="did:key:0x… 或 {…}" />
             <label>备注名称（可选）</label>
@@ -1294,6 +1331,15 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* 扫码器放最后：叠在「添加联系人」等弹层之上 */}
+      {scanOpen && (
+        <QrScanner
+          context={scanOpen === 'add' ? 'contact' : 'xfer'}
+          onResult={scanOpen === 'add' ? onAddScanResult : onScanResult}
+          onClose={() => setScanOpen(null)}
+        />
       )}
 
       {toast && <div className={`toast ${toast.kind ?? ''}`}>{toast.text}</div>}

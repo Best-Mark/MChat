@@ -2,16 +2,39 @@ import { useEffect, useRef, useState } from 'react'
 import jsQR from 'jsqr'
 
 /**
- * 配对码扫描：摄像头 + jsQR 识别；无摄像头/拒绝授权时用「粘贴码内容」兜底。
+ * 二维码扫描：摄像头 + jsQR 本地解码；无摄像头/拒绝授权时用「粘贴码内容」兜底。
  * 只读取摄像头画面本地解码，绝不上传任何帧。
+ * context：'xfer' = 设备迁移配对码；'contact' = 联系人公钥名片。
  */
-export function QrScanner({ onResult, onClose }: { onResult: (text: string) => void; onClose: () => void }) {
+const COPY = {
+  xfer: {
+    title: '扫描新设备的配对码',
+    camErr: '无法打开摄像头。请改用下方粘贴配对码内容。',
+    pasteLabel: '或粘贴对方的配对码内容',
+    pastePlaceholder: '{"app":"nexuschat",…}',
+    pasteBtn: '识别配对码',
+  },
+  contact: {
+    title: '扫描对方的公钥名片',
+    camErr: '无法打开摄像头。请改用下方粘贴二维码内容。',
+    pasteLabel: '或粘贴对方二维码的内容',
+    pastePlaceholder: 'did:key:0x… 或 {…}',
+    pasteBtn: '识别二维码',
+  },
+} as const
+
+export function QrScanner({ context = 'xfer', onResult, onClose }: {
+  context?: 'xfer' | 'contact'
+  onResult: (text: string) => void
+  onClose: () => void
+}) {
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const onResultRef = useRef(onResult)
   onResultRef.current = onResult
   const [err, setErr] = useState('')
   const [manual, setManual] = useState('')
+  const copy = COPY[context]
 
   useEffect(() => {
     let stream: MediaStream | null = null
@@ -55,7 +78,7 @@ export function QrScanner({ onResult, onClose }: { onResult: (text: string) => v
           tick()
         }
       } catch {
-        setErr('无法打开摄像头。请改用下方粘贴配对码内容。')
+        setErr(copy.camErr)
       }
     })()
     return () => {
@@ -63,13 +86,14 @@ export function QrScanner({ onResult, onClose }: { onResult: (text: string) => v
       if (timer) window.clearTimeout(timer)
       stream?.getTracks().forEach((t) => t.stop())
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   return (
     <div className="sheet-mask" onClick={onClose}>
       <div className="sheet" onClick={(e) => e.stopPropagation()}>
         <div className="grabber" />
-        <h3>扫描新设备的配对码</h3>
+        <h3>{copy.title}</h3>
         {!err && (
           <div className="scan-frame">
             <video ref={videoRef} playsInline muted />
@@ -77,10 +101,10 @@ export function QrScanner({ onResult, onClose }: { onResult: (text: string) => v
         )}
         {err && <p className="small" style={{ color: 'var(--danger)', lineHeight: 1.7 }}>{err}</p>}
         <canvas ref={canvasRef} style={{ display: 'none' }} />
-        <label>或粘贴对方的配对码内容</label>
-        <textarea className="field mono" value={manual} onChange={(e) => setManual(e.target.value)} placeholder='{"app":"nexuschat",…}' />
+        <label>{copy.pasteLabel}</label>
+        <textarea className="field mono" value={manual} onChange={(e) => setManual(e.target.value)} placeholder={copy.pastePlaceholder} />
         <div style={{ height: 12 }} />
-        <button className="btn primary" disabled={!manual.trim()} onClick={() => onResultRef.current(manual.trim())}>识别配对码</button>
+        <button className="btn primary" disabled={!manual.trim()} onClick={() => onResultRef.current(manual.trim())}>{copy.pasteBtn}</button>
         <div style={{ height: 8 }} />
         <button className="btn" onClick={onClose}>取消</button>
       </div>
