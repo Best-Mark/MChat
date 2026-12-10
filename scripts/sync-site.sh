@@ -10,9 +10,32 @@ SITE_ROOT="${SITE_ROOT:-$PWD}"
 
 # 宝塔计划任务/终端以 root 运行而仓库目录属主是 www 时，git 会报 dubious ownership。
 # 包一层 git 逐次注入 safe.directory（仅本进程生效，不改全局配置，重复执行无副作用）。
-git() { command git -c safe.directory="$PWD" "$@"; }
+# HTTP/1.1 + 大 postBuffer：GitHub 大 pack 传输在 HTTP/2 下更容易被中途重置。
+git() {
+  command git \
+    -c safe.directory="$PWD" \
+    -c http.version=HTTP/1.1 \
+    -c http.postBuffer=524288000 \
+    "$@"
+}
 
-git fetch -q origin
+# fetch 带重试：仓库含安装包等大文件时，GitHub 长连接偶发「RPC failed / early EOF」，
+# 重试即可续上（每次都是完整 pack，失败不留脏状态，重跑安全）。
+fetch_ok=0
+for i in 1 2 3 4 5; do
+  if git fetch -q origin main; then
+    fetch_ok=1
+    break
+  fi
+  echo "==> git fetch 失败（第 ${i} 次），${i}0 秒后重试…"
+  sleep $((i * 10))
+done
+if [ "$fetch_ok" -ne 1 ]; then
+  echo "✗ git fetch 连续 5 次失败。多为 GitHub 链路抖动，稍后重跑本脚本即可；"
+  echo "  若持续失败，可在宝塔终端手动 git fetch / git pull 观察具体报错。"
+  exit 1
+fi
+
 if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] \
   && [ -f "${SITE_ROOT}/index.html" ] && [ -d "${SITE_ROOT}/assets" ]; then
   echo "==> 仓库无更新且站点已发布，跳过（首次部署或强制重建请直接跑 scripts/deploy-site.sh）"
@@ -20,5 +43,6 @@ if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] \
 fi
 
 echo "==> 同步仓库并部署"
-git pull -q --ff-only origin main
+# fetch 已完成，ff 合并本地推进即可，不再走网络（pull 会二次 fetch，没必要）。
+git merge -q --ff-only origin/main
 bash scripts/deploy-site.sh
