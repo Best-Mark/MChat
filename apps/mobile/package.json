@@ -21,7 +21,7 @@
     "react-native-fs": "^2.20.0",
     "react-native-get-random-values": "^1.11.0",
     "react-native-keychain": "^10.0.0",
-    "react-native-nitro-modules": "^0.37.2",
+    "react-native-nitro-modules": "0.35.0",
     "qrcode-generator": "^1.5.1",
     "react-native-quick-base64": "^3.0.3",
     "react-native-quick-crypto": "^1.1.10",

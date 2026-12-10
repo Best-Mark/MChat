@@ -1,0 +1,41 @@
+diff --git a/node_modules/react-native-quick-base64/android/generated/jni/CMakeLists.txt b/node_modules/react-native-quick-base64/android/generated/jni/CMakeLists.txt
+index 0c27f37..f7bd400 100644
+--- a/node_modules/react-native-quick-base64/android/generated/jni/CMakeLists.txt
++++ b/node_modules/react-native-quick-base64/android/generated/jni/CMakeLists.txt
+@@ -25,4 +25,8 @@ target_link_libraries(
+   reactnative
+ )
+ 
+-target_compile_reactnative_options(react_codegen_QuickBase64Spec PRIVATE)
++# RN 0.8x+ 的 cmake-utils 才有 target_compile_reactnative_options；旧版 RN（如 0.76）没有，
++# 加存在性守卫——该函数只统一编译选项，跳过不影响正确性。
++if(COMMAND target_compile_reactnative_options)
++  target_compile_reactnative_options(react_codegen_QuickBase64Spec PRIVATE)
++endif()
+diff --git a/node_modules/react-native-quick-base64/cpp/QuickBase64Impl.cpp b/node_modules/react-native-quick-base64/cpp/QuickBase64Impl.cpp
+index 62a474f..a3b53f2 100644
+--- a/node_modules/react-native-quick-base64/cpp/QuickBase64Impl.cpp
++++ b/node_modules/react-native-quick-base64/cpp/QuickBase64Impl.cpp
+@@ -80,19 +80,9 @@ jsi::Object QuickBase64Impl::base64ToArrayBuffer(
+   bool removeLinebreaks
+ ) {
+   try {
+-    std::string input;
+-    auto cb = [&input](bool ascii, const void* data, size_t num) {
+-      input.reserve(input.size() + num);
+-      if (ascii) {
+-        input.append(static_cast<const char*>(data), num);
+-      } else {
+-        const auto* u16 = static_cast<const char16_t*>(data);
+-        for (size_t i = 0; i < num; ++i) {
+-          input.push_back(static_cast<char>(u16[i]));
+-        }
+-      }
+-    };
+-    b64.getStringData(rt, cb);
++    // RN 0.76 的 JSI::String 无 getStringData 回调接口（0.8x 才有），
++    // 改用 utf8() 取得内容——base64 字符本就为 ASCII/UTF-8，语义等价。
++    std::string input = b64.utf8(rt);
+     if (removeLinebreaks) {
+       input.erase(std::remove(input.begin(), input.end(), '\n'), input.end());
+     } else if (input.find('\n') != std::string::npos) {

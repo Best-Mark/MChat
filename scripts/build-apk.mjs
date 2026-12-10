@@ -16,6 +16,14 @@ const androidDir = join(root, 'apps', 'mobile', 'android')
 const wantAab = process.argv.includes('--aab')
 const task = wantAab ? 'bundleRelease' : 'assembleRelease'
 
+// 先应用 patches/ 里的依赖补丁（幂等；重装 node_modules 后自愈）
+console.log('▶ 应用依赖补丁（patch-package）…')
+const patchRun = spawnSync('npx', ['patch-package'], { cwd: root, stdio: 'inherit', shell: process.platform === 'win32' })
+if (patchRun.status !== 0) {
+  console.error('✗ patch-package 失败，中止构建。')
+  process.exit(patchRun.status ?? 1)
+}
+
 // 版本号读 apps/mobile/android/app/build.gradle 的唯一真相源
 const gradle = readFileSync(join(androidDir, 'app', 'build.gradle'), 'utf8')
 const versionName = /versionName\s+"([^"]+)"/.exec(gradle)?.[1] ?? '0.0.0'
@@ -26,8 +34,11 @@ if (!process.env.ANDROID_HOME && !process.env.ANDROID_SDK_ROOT) {
 }
 
 const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew'
-console.log(`▶ 构建 ${wantAab ? 'AAB（Google Play）' : 'APK'}：${gradlew} ${task} …`)
-const run = spawnSync(gradlew, [task], { cwd: androidDir, stdio: 'inherit', shell: process.platform === 'win32' })
+// 发布 APK 只带 arm64-v8a（当代手机全覆盖；全 ABI 包体积翻 4 倍且没人装 x86）；
+// AAB 交给 Google Play 做 ABI 分发，不用此参数。
+const archArgs = wantAab ? [] : ['-PreactNativeArchitectures=arm64-v8a']
+console.log(`▶ 构建 ${wantAab ? 'AAB（Google Play）' : 'APK（arm64-v8a）'}：${gradlew} ${task} …`)
+const run = spawnSync(gradlew, [task, ...archArgs], { cwd: androidDir, stdio: 'inherit', shell: process.platform === 'win32' })
 if (run.status !== 0) {
   console.error('✗ 构建失败。请确认已安装 Android Studio（SDK）与 JDK 17，并阅读 docs/03-打包与分发.md。')
   process.exit(run.status ?? 1)

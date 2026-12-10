@@ -35,6 +35,13 @@ mkdir -p "${SITE_ROOT}"
 rm -rf "${SITE_ROOT}/assets"
 cp -R apps/web/dist/. "${SITE_ROOT}/"
 
+# 发布安装包：仓库 release-assets/*.apk → 站点 downloads/（nginx 已放行 /downloads/，落地页下载按钮指向它）
+if compgen -G "release-assets/*.apk" > /dev/null; then
+  mkdir -p "${SITE_ROOT}/downloads"
+  cp release-assets/*.apk "${SITE_ROOT}/downloads/"
+  echo "==> 已发布安装包到 ${SITE_ROOT}/downloads/"
+fi
+
 # relay 由 pm2 托管时随更新顺带重启（未安装/未启动则跳过）
 if command -v pm2 >/dev/null 2>&1 && pm2 describe nexuschat-relay >/dev/null 2>&1; then
   pm2 restart nexuschat-relay >/dev/null 2>&1 && echo "==> 已重启 nexuschat-relay"

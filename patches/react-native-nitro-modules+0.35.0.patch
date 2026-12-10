@@ -1,0 +1,24 @@
+diff --git a/node_modules/react-native-nitro-modules/android/src/main/java/com/margelo/nitro/NitroModulesPackage.kt b/node_modules/react-native-nitro-modules/android/src/main/java/com/margelo/nitro/NitroModulesPackage.kt
+index f55986b..f9257dc 100644
+--- a/node_modules/react-native-nitro-modules/android/src/main/java/com/margelo/nitro/NitroModulesPackage.kt
++++ b/node_modules/react-native-nitro-modules/android/src/main/java/com/margelo/nitro/NitroModulesPackage.kt
+@@ -23,13 +23,15 @@ class NitroModulesPackage : BaseReactPackage() {
+       val moduleInfos: MutableMap<String, ReactModuleInfo> = HashMap()
+       val isTurboModule: Boolean = BuildConfig.IS_NEW_ARCHITECTURE_ENABLED
+       moduleInfos[NitroModules.NAME] =
++        // 位置参数：RN 0.76 构造参数名带下划线前缀（_canOverrideExistingModule 等），
++        // 命名参数对不上会编译失败；位置参数在 RN 0.76 与 0.77+ 均可编译。
+         ReactModuleInfo(
+           NitroModules.NAME,
+           NitroModules.NAME,
+-          canOverrideExistingModule = false,
+-          needsEagerInit = false,
+-          isCxxModule = false,
+-          isTurboModule = isTurboModule,
++          false,
++          false,
++          false,
++          isTurboModule,
+         )
+       moduleInfos
+     }

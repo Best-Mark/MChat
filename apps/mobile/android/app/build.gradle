@@ -40,8 +40,9 @@ react {
     // extraPackagerArgs = []
 
     /* Hermes Commands */
-    //   The hermes compiler command to run. By default it is 'hermesc'
-    // hermesCommand = "$rootDir/my-custom-hermesc/bin/hermesc"
+    //   monorepo：hermesc 同样在提升后的仓库根 node_modules，默认探测落空，显式指定
+    //   （%OS-BIN% 由插件按平台替换为 win64-bin/osx-bin/linux64-bin，Windows 下 .exe 由系统自动补）
+    hermesCommand = file("../../../../node_modules/react-native/sdks/hermesc/%OS-BIN%/hermesc").absolutePath
     //
     //   The list of flags to pass to the Hermes compiler. By default is "-O", "-output-source-map"
     // hermesFlags = ["-O", "-output-source-map"]

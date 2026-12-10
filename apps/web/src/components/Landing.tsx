@@ -1,6 +1,6 @@
 const REPO = 'https://github.com/Best-Mark/MChat'
-// 安装包发布后把地址填进来，下载区会自动从「即将开放」变成真实下载按钮（打包见 docs/03-打包与分发.md）
-const APK_URL = '' // 例：'https://你的域名/downloads/NexusChat-v1.0.0(1)-android.apk'
+// 安装包放在站点 downloads/ 目录（相对路径，域名不写死）；打包见 docs/03-打包与分发.md
+const APK_URL = '/downloads/NexusChat-v1.0.0(1)-android.apk'
 const IOS_URL = '' // App Store 上架后填写
 
 /**
