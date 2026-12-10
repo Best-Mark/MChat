@@ -6,6 +6,8 @@ const coreDir = fileURLToPath(new URL('../../packages/core/src', import.meta.url
 const coreIndex = fileURLToPath(new URL('../../packages/core/src/index.ts', import.meta.url))
 
 export default defineConfig({
+  // 相对路径：Capacitor 本地加载（capacitor://localhost）和 H5 部署都兼容
+  base: './',
   plugins: [react()],
   resolve: {
     alias: [
