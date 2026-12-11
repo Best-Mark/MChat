@@ -95,6 +95,8 @@ const EMOJIS = ['😀', '😁', '😂', '🤣', '😊', '😍', '😘', '🤔', 
 
 export default function App() {
   const [booting, setBooting] = useState(true)
+  const [bootErr, setBootErr] = useState('')
+  const [bootNonce, setBootNonce] = useState(0)
   const [identity, setIdentity] = useState<IdentityMaterial | null>(null)
   const [tab, setTab] = useState<Tab>('chats')
   const [contacts, setContacts] = useState<Contact[]>([])
@@ -116,6 +118,7 @@ export default function App() {
   const [progress, setProgress] = useState(0)
   const [transferId, setTransferId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [exportBusy, setExportBusy] = useState(false)
   const [mediaName, setMediaName] = useState('图片-演示.jpg')
   const [log, setLog] = useState<string[]>([])
   const [locked, setLocked] = useState(false)
@@ -124,6 +127,8 @@ export default function App() {
   const [lockMode, setLockMode] = useState<'set' | 'change' | 'bio'>('set')
   const [unlockPass, setUnlockPass] = useState('')
   const [unlockErr, setUnlockErr] = useState('')
+  /** 「忘记密码」两步确认：先展开确认框再执行，防误触清号 */
+  const [forgetAsk, setForgetAsk] = useState(false)
   const [pwOld, setPwOld] = useState('')
   const [pw1, setPw1] = useState('')
   const [pw2, setPw2] = useState('')
@@ -149,9 +154,13 @@ export default function App() {
   const [recCancel, setRecCancel] = useState(false)
   const [voiceUrls, setVoiceUrls] = useState<Record<string, string>>({})
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    const saved = localStorage.getItem('nexuschat.theme')
-    if (saved === 'light' || saved === 'dark') return saved
-    return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+    try {
+      const saved = localStorage.getItem('nexuschat.theme')
+      if (saved === 'light' || saved === 'dark') return saved
+      return window.matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+    } catch {
+      return 'dark'
+    }
   })
 
   /** 生物识别存储由移动端注入；Web 端默认没有，界面自动隐藏相关选项 */
@@ -286,41 +295,49 @@ export default function App() {
   useEffect(() => {
     let alive = true
     void (async () => {
-      const status = await getLockStatus()
-      if (!alive) return
-      if (status.locked) {
-        setLockBio(status.biometric)
-        setLocked(true)
-        setBooting(false)
-        if (status.biometric) {
-          const id = await unlockWithBiometric()
-          if (!alive || !id) return
-          setBooting(true)
-          await bootstrap(id)
-          setLocked(false)
+      try {
+        const status = await getLockStatus()
+        if (!alive) return
+        if (status.locked) {
+          setLockBio(status.biometric)
+          setLocked(true)
+          setBooting(false)
+          if (status.biometric) {
+            const id = await unlockWithBiometric()
+            if (!alive || !id) return
+            setBooting(true)
+            await bootstrap(id)
+            setLocked(false)
+          }
+          return
         }
-        return
+        const restored = await loadPersistedIdentity()
+        if (!alive) return
+        if (restored) await bootstrap(restored)
+        else setBooting(false)
+      } catch (e) {
+        if (!alive) return
+        setBooting(false)
+        setBootErr((e as Error).message || '启动失败，请重试')
       }
-      const restored = await loadPersistedIdentity()
-      if (!alive) return
-      if (restored) await bootstrap(restored)
-      else setBooting(false)
     })()
     return () => {
       alive = false
       transport.current?.stop()
       transport.current = null
     }
-  }, [bootstrap])
+  }, [bootstrap, bootNonce])
 
   useEffect(() => {
-    if (identity) void getLockStatus().then(setLockStatus)
-  }, [identity])
+    if (identity) void getLockStatus().then(setLockStatus).catch(() => showToast('本地密码状态刷新失败', 'error'))
+  }, [identity, showToast])
 
   // 深浅色主题：默认跟随系统，手动切换后记住选择
   useEffect(() => {
     document.documentElement.dataset.theme = theme
-    localStorage.setItem('nexuschat.theme', theme)
+    try {
+      localStorage.setItem('nexuschat.theme', theme)
+    } catch { /* 隐私模式等存储不可用时，仅本次会话生效 */ }
   }, [theme])
 
   // 迁移配对码动态轮换：码面定时更新，截屏即过期
@@ -362,6 +379,9 @@ export default function App() {
       await bootstrap(id)
       setLocked(false)
       setUnlockPass('')
+    } catch (e) {
+      setBooting(false)
+      setUnlockErr((e as Error).message || '解锁失败，请重试')
     } finally {
       setLockBusy(false)
     }
@@ -381,18 +401,28 @@ export default function App() {
       }
       await bootstrap(id)
       setLocked(false)
+    } catch (e) {
+      setBooting(false)
+      setUnlockErr((e as Error).message || '解锁失败，请重试')
     } finally {
       setLockBusy(false)
     }
   }
 
   async function forgetLock() {
-    await clearPersistedIdentity()
+    try {
+      await clearPersistedIdentity()
+    } catch (e) {
+      showToast(`清除失败：${(e as Error).message}`, 'error')
+      return
+    }
     setLocked(false)
     setLockBio(false)
     setLockStatus({ locked: false, biometric: false })
     setUnlockPass('')
     setUnlockErr('')
+    setForgetAsk(false)
+    showToast('本地密码与身份已清除，请用助记词重新导入', 'ok')
   }
 
   function openLockSheet(mode: 'set' | 'change' | 'bio') {
@@ -503,20 +533,24 @@ export default function App() {
           recRef.current = null
           setRecording(false)
           if (!state || state.cancelled) return
-          const durationMs = Date.now() - state.startedAt
-          if (durationMs < 500) { showToast('说话时间太短，未发送', 'error'); return }
-          const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' })
-          const dataB64 = toB64(new Uint8Array(await blob.arrayBuffer()))
-          const me = identityRef.current
-          const peer = contactsRef.current.find((c) => c.did === state.to)
-          if (!me || !peer) return
-          await sendMessage({
-            kind: 'voice',
-            from: me.did,
-            to: state.to,
-            voice: { dataB64, mime: blob.type || 'audio/webm', durationMs },
-            ts: Date.now(),
-          }, peer)
+          try {
+            const durationMs = Date.now() - state.startedAt
+            if (durationMs < 500) { showToast('说话时间太短，未发送', 'error'); return }
+            const blob = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' })
+            const dataB64 = toB64(new Uint8Array(await blob.arrayBuffer()))
+            const me = identityRef.current
+            const peer = contactsRef.current.find((c) => c.did === state.to)
+            if (!me || !peer) { showToast('联系人已不存在，语音未发送', 'error'); return }
+            await sendMessage({
+              kind: 'voice',
+              from: me.did,
+              to: state.to,
+              voice: { dataB64, mime: blob.type || 'audio/webm', durationMs },
+              ts: Date.now(),
+            }, peer)
+          } catch (e) {
+            showToast(`语音发送失败：${(e as Error).message}`, 'error')
+          }
         })()
       }
       recRef.current = { recorder, stream, startedAt: Date.now(), cancelled: false, to: activeChat.did }
@@ -551,9 +585,9 @@ export default function App() {
     }
   }
 
-  async function sendMessage(body: PlainMessage, target?: Contact) {
+  async function sendMessage(body: PlainMessage, target?: Contact): Promise<boolean> {
     const peer = target ?? activeChat
-    if (!identity || !peer) return
+    if (!identity || !peer) return false
     setBusy(true)
     try {
       const env = await sealMessage(body, identity, peer.xPub)
@@ -566,8 +600,10 @@ export default function App() {
       const url = voiceUrlOf(body)
       if (url) setVoiceUrls((prev) => ({ ...prev, [stored.id]: url }))
       setSheet(null)
+      return true
     } catch (e) {
       showToast((e as Error).message, 'error')
+      return false
     } finally {
       setBusy(false)
     }
@@ -575,8 +611,11 @@ export default function App() {
 
   function sendText() {
     if (!identity || !activeChat || !draft.trim()) return
-    void sendMessage({ kind: 'text', from: identity.did, to: activeChat.did, text: draft.trim(), ts: Date.now() })
+    const text = draft.trim()
     setDraft('')
+    void sendMessage({ kind: 'text', from: identity.did, to: activeChat.did, text, ts: Date.now() }).then((ok) => {
+      if (!ok) setDraft((d) => d || text) // 发送失败把原文放回输入框，不丢内容
+    })
   }
 
   function sendMedia() {
@@ -591,27 +630,35 @@ export default function App() {
     })
   }
 
-  function addContact() {
+  async function addContact() {
     if (!identity) return
+    let contact: Contact
     try {
       const parsed = didInput.trim().startsWith('{') ? contactFromQr(didInput.trim()) : contactFromDid(didInput.trim())
-      const contact = aliasInput.trim() ? { ...parsed, alias: aliasInput.trim() } : parsed
+      contact = aliasInput.trim() ? { ...parsed, alias: aliasInput.trim() } : parsed
       if (contact.did === identity.did) throw new Error('不能添加自己为联系人')
-      void putContact(contact, identity.vaultKey).then(async () => {
-        await reload(identity)
-        showToast(`已添加联系人 ${contactDisplayName(contact)}`, 'ok')
-      })
-      setSheet(null)
-      setDidInput('')
-      setAliasInput('')
     } catch (e) {
       showToast((e as Error).message, 'error')
+      return
     }
+    try {
+      await putContact(contact, identity.vaultKey)
+      await reload(identity)
+    } catch (e) {
+      showToast(`添加失败：${(e as Error).message}`, 'error')
+      return // 弹层保持打开，输入不丢
+    }
+    showToast(`已添加联系人 ${contactDisplayName(contact)}`, 'ok')
+    setSheet(null)
+    setDidInput('')
+    setAliasInput('')
   }
 
-  function downloadBackup() {
-    if (!identity) return
-    void createBackup(messages, identity).then(({ bytes, filename }) => {
+  async function downloadBackup() {
+    if (!identity || exportBusy) return
+    setExportBusy(true)
+    try {
+      const { bytes, filename } = await createBackup(messages, identity)
       const blob = new Blob([bytes as BlobPart], { type: 'application/octet-stream' })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
@@ -620,7 +667,11 @@ export default function App() {
       a.click()
       setTimeout(() => URL.revokeObjectURL(url), 2000)
       showToast(`已导出 ${messages.length} 条消息（不含任何密钥）`, 'ok')
-    })
+    } catch (e) {
+      showToast(`导出失败：${(e as Error).message}`, 'error')
+    } finally {
+      setExportBusy(false)
+    }
   }
 
   async function importFile(file: File | undefined) {
@@ -715,22 +766,38 @@ export default function App() {
   }
 
   async function logout() {
-    await burnMessages()
-    setMessages([])
-    setPlain({})
-    setVoiceUrls({})
-    await clearPersistedIdentity()
-    identityRef.current = null
-    transport.current?.stop()
-    transport.current = null
-    contactsRef.current = []
-    setIdentity(null)
-    setActiveChat(null)
-    setSheet(null)
-    setTab('chats')
-    setEntered(false)
-    setLog([])
-    showToast('本机聊天记录已永久销毁', 'ok')
+    if (busy) return
+    setBusy(true)
+    try {
+      try {
+        await burnMessages()
+      } catch (e) {
+        showToast(`聊天记录销毁失败（${(e as Error).message}），已中止退出`, 'error')
+        return
+      }
+      try {
+        await clearPersistedIdentity()
+      } catch (e) {
+        showToast(`身份清除失败（${(e as Error).message}），请再次点击重试`, 'error')
+        return
+      }
+      setMessages([])
+      setPlain({})
+      setVoiceUrls({})
+      identityRef.current = null
+      transport.current?.stop()
+      transport.current = null
+      contactsRef.current = []
+      setIdentity(null)
+      setActiveChat(null)
+      setSheet(null)
+      setTab('chats')
+      setEntered(false)
+      setLog([])
+      showToast('已退出，本机聊天记录已永久销毁', 'ok')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const lastByChat = new Map<string, StoredMessage>()
@@ -739,8 +806,36 @@ export default function App() {
     if (!prev || prev.ts <= m.ts) lastByChat.set(m.chatDid, m)
   }
 
+  if (bootErr) {
+    return (
+      <div className="app-shell">
+        <div className="content">
+          <div className="hero">
+            <span className="chip warn">启动遇到问题</span>
+            <h1 style={{ fontSize: 24 }}>没能进入 NexusChat</h1>
+            <p>{bootErr}</p>
+          </div>
+          <button className="btn primary" onClick={() => { setBootErr(''); setBooting(true); setBootNonce((n) => n + 1) }}>重试</button>
+          <div style={{ height: 12 }} />
+          <p className="muted small" style={{ lineHeight: 1.7 }}>
+            若多次重试仍失败，可清除本机数据后用助记词重新导入身份；聊天记录只存在本机，助记词才是身份。
+          </p>
+        </div>
+      </div>
+    )
+  }
+
   if (booting) {
-    return <div className="app-shell"><div className="content"><div className="hero"><span className="chip">◆ NexusChat</span><h1>正在解锁本地身份…</h1></div></div></div>
+    return (
+      <div className="app-shell">
+        <div className="content" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+          <div style={{ textAlign: 'center' }}>
+            <div className="spinner" />
+            <p className="muted" style={{ letterSpacing: '.08em' }}>正在启动 NexusChat…</p>
+          </div>
+        </div>
+      </div>
+    )
   }
 
   if (locked) {
@@ -770,7 +865,19 @@ export default function App() {
               </>
             )}
             <div style={{ height: 20 }} />
-            <button className="btn slim" disabled={lockBusy} onClick={() => void forgetLock()}>忘记密码？清除并用助记词恢复身份</button>
+            {forgetAsk ? (
+              <div className="card tight" style={{ borderColor: 'rgba(212,174,107,.35)' }}>
+                <p className="small" style={{ color: 'var(--warn)', lineHeight: 1.7, marginTop: 0 }}>
+                  确认清除这台设备上的本地密码与身份吗？清除后将回到项目主页，需用助记词重新导入；本机聊天记录不会被删除。
+                </p>
+                <div className="row">
+                  <button className="btn" disabled={lockBusy} onClick={() => setForgetAsk(false)}>取消</button>
+                  <button className="btn danger" disabled={lockBusy} onClick={() => void forgetLock()}>确认清除</button>
+                </div>
+              </div>
+            ) : (
+              <button className="btn slim" disabled={lockBusy} onClick={() => setForgetAsk(true)}>忘记密码？清除并用助记词恢复身份</button>
+            )}
             <p className="muted small" style={{ lineHeight: 1.7, marginTop: 10 }}>这不会删除本机聊天记录；重新输入同一助记词后即可再次读取。</p>
           </div>
         </div>
@@ -801,7 +908,7 @@ export default function App() {
         <div className="logo-mark">N</div>
         <div className="brand">NexusChat<small>{identity.shortDid}</small></div>
         <div className="spacer" />
-        <span className="status-dot" title={`${peers.length} 台设备在线`} />
+        <span className={`status-dot${peers.length ? ' on' : ''}`} title={`${peers.length} 台设备在线`} />
         <button className="icon-btn" title={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? '☀' : '🌙'}</button>
         <button className="icon-btn" title="我的二维码" onClick={() => setSheet('qr')}>◫</button>
       </header>
@@ -919,7 +1026,9 @@ export default function App() {
               助记词、私钥与会话密钥不会进入文件。其他身份导入会被直接拒绝。
             </p>
           </div>
-          <button className="btn primary" onClick={downloadBackup}>导出为 .json.enc 文件</button>
+          <button className="btn primary" disabled={exportBusy} onClick={() => void downloadBackup()}>
+            {exportBusy ? '正在导出…' : '导出为 .json.enc 文件'}
+          </button>
           <div style={{ height: 12 }} />
           <button className="btn" onClick={() => fileInput.current?.click()}>从文件导入备份</button>
           <input ref={fileInput} type="file" accept=".enc,.json" hidden onChange={(e) => { void importFile(e.target.files?.[0]); e.target.value = '' }} />
@@ -1071,7 +1180,7 @@ export default function App() {
                     <div className="grow"><div className="title-line">{p.name}</div><div className="sub-line mono ellipsis">{p.did.slice(0, 32)}…</div></div>
                     {contacts.some((c) => c.did === p.did)
                       ? <span className="chip">已添加</span>
-                      : <button className="btn slim primary" onClick={() => { setDidInput(p.did); setAliasInput(p.name); addContactFor(p.did, p.name) }}>添加</button>}
+                      : <button className="btn slim primary" onClick={() => { setDidInput(p.did); setAliasInput(p.name); void addContactFor(p.did, p.name) }}>添加</button>}
                   </div>
                 </div>
               ))}
@@ -1259,7 +1368,7 @@ export default function App() {
             <label>备注名称（可选）</label>
             <input className="field" value={aliasInput} onChange={(e) => setAliasInput(e.target.value)} placeholder="例如：张三" />
             <div style={{ height: 16 }} />
-            <button className="btn primary" onClick={addContact}>添加</button>
+            <button className="btn primary" onClick={() => void addContact()}>添加</button>
           </div>
         </div>
       )}
@@ -1285,7 +1394,7 @@ export default function App() {
             <label>文件名</label>
             <input className="field" value={mediaName} onChange={(e) => setMediaName(e.target.value)} />
             <div style={{ height: 16 }} />
-            <button className="btn primary" disabled={busy} onClick={sendMedia}>发送加密媒体消息</button>
+            <button className="btn primary" disabled={busy} onClick={sendMedia}>{busy ? '发送中…' : '发送加密媒体消息'}</button>
           </div>
         </div>
       )}
@@ -1409,8 +1518,8 @@ export default function App() {
             <div className="warn-box">警告：退出将永久销毁本机所有聊天记录，且无法恢复！</div>
             <p className="muted small" style={{ lineHeight: 1.7 }}>身份和联系人会保留。下次用助记词登录后，聊天界面为空白。</p>
             <div className="row" style={{ marginTop: 16 }}>
-              <button className="btn" onClick={() => setSheet(null)}>取消</button>
-              <button className="btn danger" onClick={() => void logout()}>确认退出并销毁</button>
+              <button className="btn" disabled={busy} onClick={() => setSheet(null)}>取消</button>
+              <button className="btn danger" disabled={busy} onClick={() => void logout()}>{busy ? '正在退出…' : '确认退出并销毁'}</button>
             </div>
           </div>
         </div>
@@ -1461,16 +1570,21 @@ export default function App() {
     }
   }
 
-  function addContactFor(did: string, name: string) {
+  async function addContactFor(did: string, name: string) {
     if (!identity) return
+    let contact: Contact
     try {
-      const contact = contactFromDid(did, name)
-      void putContact(contact, identity.vaultKey).then(async () => {
-        await reload(identity)
-        showToast(`已添加联系人 ${contactDisplayName(contact)}`, 'ok')
-      })
+      contact = contactFromDid(did, name)
     } catch (e) {
       showToast((e as Error).message, 'error')
+      return
+    }
+    try {
+      await putContact(contact, identity.vaultKey)
+      await reload(identity)
+      showToast(`已添加联系人 ${contactDisplayName(contact)}`, 'ok')
+    } catch (e) {
+      showToast(`添加失败：${(e as Error).message}`, 'error')
     }
   }
 }

@@ -42,26 +42,28 @@ export function QrScanner({ context = 'xfer', onResult, onClose }: {
     let stopped = false
     const tick = () => {
       if (stopped) return
-      const video = videoRef.current
-      const canvas = canvasRef.current
-      if (video && canvas && video.readyState >= 2) {
-        const w = video.videoWidth
-        const h = video.videoHeight
-        if (w && h) {
-          canvas.width = w
-          canvas.height = h
-          const ctx = canvas.getContext('2d')
-          if (ctx) {
-            ctx.drawImage(video, 0, 0, w, h)
-            const img = ctx.getImageData(0, 0, w, h)
-            const code = jsQR(img.data, w, h)
-            if (code?.data) {
-              onResultRef.current(code.data)
-              return
+      try {
+        const video = videoRef.current
+        const canvas = canvasRef.current
+        if (video && canvas && video.readyState >= 2) {
+          const w = video.videoWidth
+          const h = video.videoHeight
+          if (w && h) {
+            canvas.width = w
+            canvas.height = h
+            const ctx = canvas.getContext('2d')
+            if (ctx) {
+              ctx.drawImage(video, 0, 0, w, h)
+              const img = ctx.getImageData(0, 0, w, h)
+              const code = jsQR(img.data, w, h)
+              if (code?.data) {
+                onResultRef.current(code.data)
+                return
+              }
             }
           }
         }
-      }
+      } catch { /* 单帧解码异常跳过，继续扫描 */ }
       timer = window.setTimeout(tick, 250)
     }
     void (async () => {

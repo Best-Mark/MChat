@@ -229,39 +229,45 @@ export default function App() {
   useEffect(() => {
     let alive = true
     void (async () => {
-      await initPlatform()
-      if (!alive) return
-      setBioSupported(await supportsBiometric())
-      const status = await getLockStatus()
-      if (!alive) return
-      if (status.locked) {
-        setLockBio(status.biometric)
-        setLocked(true)
-        setReady(true)
-        if (status.biometric) {
-          const id = await unlockWithBiometric()
-          if (!alive || !id) return
-          setReady(false)
-          await bootstrap(id)
-          setLocked(false)
+      try {
+        await initPlatform()
+        if (!alive) return
+        setBioSupported(await supportsBiometric())
+        const status = await getLockStatus()
+        if (!alive) return
+        if (status.locked) {
+          setLockBio(status.biometric)
+          setLocked(true)
+          setReady(true)
+          if (status.biometric) {
+            const id = await unlockWithBiometric()
+            if (!alive || !id) return
+            setReady(false)
+            await bootstrap(id)
+            setLocked(false)
+          }
+          return
         }
-        return
+        const restored = await loadPersistedIdentity()
+        if (!alive) return
+        if (restored) await bootstrap(restored)
+        else setReady(true)
+      } catch (e) {
+        if (!alive) return
+        setReady(true)
+        notify('启动失败', (e as Error).message || '请重试；若反复失败，可清除应用数据后用助记词恢复')
       }
-      const restored = await loadPersistedIdentity()
-      if (!alive) return
-      if (restored) await bootstrap(restored)
-      else setReady(true)
     })()
     return () => {
       alive = false
       transport.current?.stop()
       transport.current = null
     }
-  }, [bootstrap])
+  }, [bootstrap, notify])
 
   useEffect(() => {
-    if (identity) void getLockStatus().then(setLockStatus)
-  }, [identity])
+    if (identity) void getLockStatus().then(setLockStatus).catch(() => notify('本地密码状态刷新失败'))
+  }, [identity, notify])
 
   // 迁移配对码动态轮换：码面定时更新，截屏即过期
   useEffect(() => {
@@ -291,6 +297,9 @@ export default function App() {
       await bootstrap(id)
       setLocked(false)
       setUnlockPass('')
+    } catch (e) {
+      setReady(true)
+      setUnlockErr((e as Error).message || '解锁失败，请重试')
     } finally {
       setLockBusy(false)
     }
@@ -310,6 +319,9 @@ export default function App() {
       }
       await bootstrap(id)
       setLocked(false)
+    } catch (e) {
+      setReady(true)
+      setUnlockErr((e as Error).message || '解锁失败，请重试')
     } finally {
       setLockBusy(false)
     }
@@ -325,7 +337,12 @@ export default function App() {
           text: '继续',
           style: 'destructive',
           onPress: () => void (async () => {
-            await clearPersistedIdentity()
+            try {
+              await clearPersistedIdentity()
+            } catch (e) {
+              notify('清除失败', (e as Error).message)
+              return
+            }
             setLocked(false)
             setLockBio(false)
             setLockStatus({ locked: false, biometric: false })
@@ -599,8 +616,18 @@ export default function App() {
           text: '确认退出并销毁',
           style: 'destructive',
           onPress: () => void (async () => {
-            await burnMessages()
-            await clearPersistedIdentity()
+            try {
+              await burnMessages()
+            } catch (e) {
+              notify('聊天记录销毁失败', `${(e as Error).message}，已中止退出`)
+              return
+            }
+            try {
+              await clearPersistedIdentity()
+            } catch (e) {
+              notify('身份清除失败', `${(e as Error).message}，请再次点击重试`)
+              return
+            }
             transport.current?.stop()
             transport.current = null
             identityRef.current = null
@@ -622,7 +649,7 @@ export default function App() {
   }
 
   if (!ready) {
-    return <SafeAreaView style={styles.center}><ActivityIndicator size="large" color="#5eead4" /><Text style={styles.muted}>正在解锁本地身份…</Text></SafeAreaView>
+    return <SafeAreaView style={styles.center}><ActivityIndicator size="large" color="#5eead4" /><Text style={styles.muted}>正在启动 NexusChat…</Text></SafeAreaView>
   }
 
   if (locked) {

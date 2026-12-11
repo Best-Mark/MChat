@@ -97,7 +97,8 @@ a { color: var(--accent); }
   font-size: 16px; transition: .18s;
 }
 .icon-btn:hover { background: var(--panel-strong); }
-.status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+.status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); opacity: .5; transition: background .2s, box-shadow .2s, opacity .2s; }
+.status-dot.on { background: var(--accent); opacity: 1; box-shadow: 0 0 10px var(--accent); }
 
 .content { flex: 1; min-height: 0; padding: 18px; padding-bottom: 96px; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 .tabbar {
@@ -365,4 +366,24 @@ a.card:hover { background: var(--panel-strong); border-color: rgba(201,164,104,.
 .landing-footer {
   margin-top: 56px; padding-top: 22px; border-top: 1px solid var(--line);
   color: var(--muted); font-size: 12px; line-height: 2;
+}
+
+/* ——— 启动与加载 ——— */
+.spinner {
+  width: 38px; height: 38px; border-radius: 50%;
+  border: 3px solid var(--panel-strong); border-top-color: var(--accent);
+  animation: spin .8s linear infinite; margin: 0 auto 18px;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ——— 无障碍：键盘焦点与减弱动效 ——— */
+.btn:focus-visible, .icon-btn:focus-visible, .tab:focus-visible, .list-item:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
 }
