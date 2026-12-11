@@ -8,9 +8,9 @@ const APK_URL = '/downloads/NexusChat-v1.0.0(1)-android.apk'
 const IOS_URL = '' // App Store 上架后填写
 
 /**
- * 项目主页：介绍的是初衷与底线，不是卖点。
- * 隐私与安全为唯一初衷——无增值功能、无广告、无商业性；
- * 社区共建，为将来的生态扩展（含数字货币等主流场景）留好位置。
+ * 项目主页（白皮书式）：陈述项目理念、技术基础与技术路线。
+ * 文案口径：正向说明项目是什么、由什么构成、走向何方；
+ * 隐私与安全为唯一初衷，社区共建，为生态扩展（含数字货币等主流场景）留好位置。
  */
 export function Landing({ onEnter }: { onEnter: () => void }) {
   const [apkUrl, setApkUrl] = useState(APK_URL)
@@ -32,7 +32,7 @@ export function Landing({ onEnter }: { onEnter: () => void }) {
       <div className="landing-wrap">
         <div className="landing-top">
           <div className="logo-mark">N</div>
-          <div className="brand">NexusChat<small>无服务器 · 密钥即身份</small></div>
+          <div className="brand">NexusChat<small>去中心化 · 密钥即身份</small></div>
           <div className="grow" />
           <a className="btn slim" href={REPO} target="_blank" rel="noreferrer">GitHub</a>
         </div>
@@ -41,8 +41,8 @@ export function Landing({ onEnter }: { onEnter: () => void }) {
           <span className="chip">◆ 保护隐私与安全，是这个项目的全部初衷</span>
           <h1>为所有人而造的<br />私密通讯</h1>
           <p className="landing-lead">
-            NexusChat 是一个去中心化的加密通讯项目：没有账号体系，没有中心服务器，没有数据采集。
-            助记词就是身份，消息端到端加密并附带防篡改签名，聊天记录只存在于你自己的设备上。
+            NexusChat 是一个去中心化的加密通讯项目：助记词就是身份，消息端到端加密并附带防篡改签名，
+            聊天记录只存在于你自己的设备上。通讯自由由密码学守护，数据主权归还每一个人。
           </p>
           <div className="landing-actions">
             <button className="btn primary" onClick={onEnter}>进入 Web 版</button>
@@ -51,67 +51,74 @@ export function Landing({ onEnter }: { onEnter: () => void }) {
         </div>
 
         <div className="landing-section">
-          <h2>项目初衷</h2>
+          <h2>项目理念</h2>
           <p className="sub">
-            这不是产品卖点，而是底线：通讯是基本权利，隐私不该被交易。
-            我们把「真正保护人们的隐私与安全」当作唯一初衷——能不收集的绝不收集，能不依赖中心的绝不依赖中心。
+            通讯是基本权利，隐私是人的尊严。NexusChat 把「真正保护人们的隐私与安全」当作唯一初衷——
+            一切设计都服务于让每个人的对话只属于对话双方；用最克制的方式对待数据，用坚实的密码学保障自由。
           </p>
+        </div>
+
+        <div className="landing-section">
+          <h2>技术基础</h2>
+          <p className="sub">四块基石支撑起每一次对话的安全与可信。</p>
           <div className="landing-grid">
             <div className="card">
               <div className="title-line">端到端加密</div>
-              <p className="muted small">消息在发送方设备加密、接收方设备解密，任何中转节点只能看到密文。</p>
+              <p className="muted small">消息在发送方设备加密、接收方设备解密，内容只对通信双方可见。</p>
             </div>
             <div className="card">
               <div className="title-line">密钥即身份</div>
-              <p className="muted small">没有账号、没有手机号注册。助记词是唯一身份凭证，谁也拿不走、谁也封不掉。</p>
+              <p className="muted small">助记词是唯一身份凭证，身份完全由你自己掌控，谁也拿不走、谁也封不掉。</p>
             </div>
             <div className="card">
               <div className="title-line">本地优先</div>
-              <p className="muted small">聊天记录只存本机，不上传云端。退出即焚可随时销毁，联系人保留。</p>
+              <p className="muted small">聊天记录只存本机，随开随读、离线可用；退出即焚可随时销毁，联系人完整保留。</p>
             </div>
             <div className="card">
               <div className="title-line">防篡改签名</div>
-              <p className="muted small">每条消息附带 Ed25519 签名，任何改动都会被接收方直接拒收。</p>
+              <p className="muted small">每条消息附带 Ed25519 签名，接收方可以确信内容真实完整。</p>
             </div>
           </div>
         </div>
 
         <div className="landing-section">
-          <h2>我们的承诺</h2>
-          <p className="sub">这些不是运营策略，是写进项目骨架里的约束，任何时候都不会改变。</p>
+          <h2>技术路线</h2>
+          <p className="sub">
+            项目以去中心化架构持续演进：中继节点仅转发密文、全程零存储，网络中的任何单点都无法窥探或控制通讯；
+            全部源代码开放在 GitHub，以可审计、可自行构建的方式赢得信任。
+            「助记词即身份」的密钥体系为将来的主流扩展留好了位置——包括数字货币在内的新场景，
+            都可以在坚持隐私与安全的前提下接入。一切扩展遵循同一把标尺：以隐私与安全为先，以人的尊严为本。
+          </p>
+        </div>
+
+        <div className="landing-section">
+          <h2>我们的原则</h2>
+          <p className="sub">这些原则写进项目骨架，任何时候都不会改变。</p>
           <div className="landing-grid">
             <div className="card accent">
-              <div className="title-line">无增值功能</div>
-              <p className="muted small">全部功能免费开放，没有付费墙，没有功能阉割。</p>
+              <div className="title-line">永久免费</div>
+              <p className="muted small">全部功能免费开放，完整体验人人平等、始终如一。</p>
             </div>
             <div className="card accent">
-              <div className="title-line">无广告</div>
-              <p className="muted small">不投放广告，不接入任何广告 SDK，不出售任何注意力。</p>
+              <div className="title-line">纯净专注</div>
+              <p className="muted small">干净专注的通讯空间，注意力完全属于对话本身。</p>
             </div>
             <div className="card accent">
-              <div className="title-line">无商业性</div>
-              <p className="muted small">不做商业化变现，不设增长指标，不把用户当作资产。</p>
+              <div className="title-line">独立运营</div>
+              <p className="muted small">非商业独立运营，由社区共识驱动，只为使用者负责。</p>
             </div>
             <div className="card accent">
-              <div className="title-line">经得起时间考验</div>
-              <p className="muted small">架构只做减法：凡是违背人性的设计一律摒弃，这是一条铁律。</p>
+              <div className="title-line">面向长久</div>
+              <p className="muted small">架构持续精简，只保留经得起时间检验的设计，与你一起长久走下去。</p>
             </div>
           </div>
-        </div>
-
-        <div className="landing-section">
-          <h2>为未来预留空间</h2>
-          <p className="sub">
-            「助记词即身份」的密钥体系为将来的主流扩展留好了位置——包括数字货币在内的新场景，
-            可以在不破坏隐私与安全底线的前提下接入。一切扩展都必须通过同一把标尺：不收集、不作恶、不违背人性。
-          </p>
         </div>
 
         <div className="landing-section">
           <h2>社区 · 属于全人类的项目</h2>
           <p className="sub">
             这是一个属于全人类的项目，理应由大家共同参与建设。无论你是开发者、设计师、译者还是普通用户，
-            都可以留下意见、提交代码、翻译文档。项目在 GitHub 上完全开放，用共识与时间打磨它。
+            都可以留下意见、提交代码、翻译文档。项目在 GitHub 上完全开放，用共识与时间浇灌它。
           </p>
           <div className="landing-grid">
             <a className="card" href={`${REPO}/issues`} target="_blank" rel="noreferrer">
@@ -166,7 +173,7 @@ export function Landing({ onEnter }: { onEnter: () => void }) {
         </div>
 
         <div className="landing-footer">
-          NexusChat · 无服务器 · 端到端加密 · 无广告 · 无商业性<br />
+          NexusChat · 去中心化 · 端到端加密 · 密钥即身份 · 永久免费<br />
           本项目以隐私与安全为初衷，愿它经得起时间的考验。
         </div>
       </div>
