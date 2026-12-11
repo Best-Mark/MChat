@@ -169,6 +169,15 @@
         <button class="primary" id="deploySync">同步更新</button>
         <button id="deployRebuild">强制重建</button>
       </div>
+      <label>上传部署包（服务器访问 GitHub 不稳定时的备用通道）</label>
+      <div id="bundlePick" class="file-pick">点击选择部署包（.tgz，由开发机 scripts/pack-source.sh 生成）</div>
+      <input id="bundleInput" type="file" accept=".tgz,application/gzip" style="display:none" />
+      <div class="progress" id="bundleProgressWrap" style="display:none"><i id="bundleProgress"></i></div>
+      <div class="hint" id="bundleProgressText" style="display:none">准备上传…</div>
+      <div class="actions">
+        <button class="primary" id="bundleUploadBtn">上传并部署</button>
+        <button id="cancelBundle" style="display:none">取消</button>
+      </div>
       <p class="hint" id="deployStatus">上次结果：尚未执行</p>
       <pre id="deployLog" class="mono" style="display:none"></pre>
     </div>
@@ -439,7 +448,8 @@
     var st = data.status || { state: 'idle' }
     var text
     if (st.state === 'running') {
-      text = '执行中…（' + (st.action === 'rebuild' ? '强制重建' : '同步更新') + '，开始于 ' + fmtTime(st.startedAt) + '）'
+      var label = st.action === 'rebuild' ? '强制重建' : st.action === 'upload' ? '上传部署' : '同步更新'
+      text = '执行中…（' + label + '，开始于 ' + fmtTime(st.startedAt) + '）'
     } else if (st.state === 'success') {
       text = '上次结果：成功（' + fmtTime(st.finishedAt) + '）'
     } else if (st.state === 'failed') {
@@ -488,6 +498,75 @@
   }
   $('deploySync').addEventListener('click', function () { startDeploy('sync') })
   $('deployRebuild').addEventListener('click', function () { startDeploy('rebuild') })
+
+  // ---------- 上传部署包（原始流 + 进度条，与 APK 上传同款） ----------
+  var pickedBundle = null
+  var bundleXhr = null
+
+  $('bundlePick').addEventListener('click', function () { $('bundleInput').click() })
+  $('bundleInput').addEventListener('change', function () {
+    pickedBundle = this.files && this.files[0] ? this.files[0] : null
+    if (pickedBundle) {
+      $('bundlePick').className = 'file-pick has'
+      $('bundlePick').textContent = pickedBundle.name + '（' + fmtSize(pickedBundle.size) + '）'
+    } else {
+      $('bundlePick').className = 'file-pick'
+      $('bundlePick').textContent = '点击选择部署包（.tgz，由开发机 scripts/pack-source.sh 生成）'
+    }
+  })
+
+  $('cancelBundle').addEventListener('click', function () {
+    if (bundleXhr) { bundleXhr.abort(); bundleXhr = null }
+  })
+
+  $('bundleUploadBtn').addEventListener('click', function () {
+    if (!pickedBundle) { toast('请选择部署包文件', 'err'); return }
+    if (!/\.tgz$/i.test(pickedBundle.name)) { toast('部署包需为 .tgz 格式', 'err'); return }
+    bundleXhr = new XMLHttpRequest()
+    bundleXhr.open('POST', API + '/deploy/upload')
+    bundleXhr.setRequestHeader('Authorization', 'Bearer ' + token)
+    bundleXhr.upload.onprogress = function (e) {
+      if (!e.lengthComputable) return
+      var pct = Math.round(e.loaded / e.total * 100)
+      $('bundleProgress').style.width = pct + '%'
+      $('bundleProgressText').textContent = '上传中 ' + pct + '%（' + fmtSize(e.loaded) + ' / ' + fmtSize(e.total) + '）'
+    }
+    bundleXhr.onload = function () {
+      var status = this.status
+      var data = {}
+      try { data = JSON.parse(this.responseText || '{}') } catch { /* 保持空对象 */ }
+      bundleXhr = null
+      setBundleUi(false)
+      if (status >= 200 && status < 300) {
+        toast('已开始部署，日志见下方', 'ok')
+        pickedBundle = null
+        $('bundlePick').className = 'file-pick'
+        $('bundlePick').textContent = '点击选择部署包（.tgz，由开发机 scripts/pack-source.sh 生成）'
+        $('bundleInput').value = ''
+        deployWasRunning = true
+        $('deployLog').style.display = ''
+        pollDeploy()
+      } else if (status !== 0) {
+        if (status === 401) { showLogin(); return }
+        toast(data.error || ('上传失败 ' + status), 'err')
+      }
+    }
+    bundleXhr.onerror = function () { bundleXhr = null; setBundleUi(false); toast('网络错误，上传失败', 'err') }
+    bundleXhr.onabort = function () { bundleXhr = null; setBundleUi(false); toast('已取消上传', '') }
+    setBundleUi(true)
+    bundleXhr.send(pickedBundle)
+  })
+
+  function setBundleUi(uploading) {
+    $('bundleUploadBtn').disabled = uploading
+    $('cancelBundle').style.display = uploading ? '' : 'none'
+    $('bundleProgressWrap').style.display = uploading ? '' : 'none'
+    $('bundleProgressText').style.display = uploading ? '' : 'none'
+    if (uploading) {
+      $('bundleProgress').style.width = '0%'
+      $('bundleProgressText').textContent = '准备上传…'
+    }
+  }
 
   // ---------- 刷新 ----------
   function refresh() {

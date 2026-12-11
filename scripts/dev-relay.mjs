@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url'
  *   DELETE /relay/admin/api/updates/:id         删除发版记录与安装包（需鉴权）
  *   GET    /relay/admin/api/deploy              部署状态 + 日志尾部（需鉴权）
  *   POST   /relay/admin/api/deploy              触发部署：{action:'sync'|'rebuild'}（需鉴权）
+ *   POST   /relay/admin/api/deploy/upload       上传部署包并安装（需鉴权，原始流 .tgz）
  *
  * 数据落 .data/（点目录已被 nginx 屏蔽），安装包落站点 downloads/（nginx 已放行 /downloads/）。
  * 鉴权：进程环境变量 ADMIN_TOKEN（不设置则管理接口整体 503，公开配置不受影响）。
@@ -162,16 +163,19 @@ function authed(req) {
   return ADMIN_TOKEN.length >= 8 && checkSession(h.replace(/^Bearer\s+/i, ''))
 }
 
-// ---------- 部署：固定脚本白名单（同步更新 / 强制重建） ----------
+// ---------- 部署：固定脚本白名单（同步更新 / 强制重建 / 上传部署包） ----------
 // 部署进程独立于 relay（detached）：deploy-site.sh 末尾会 pm2 restart 本进程，
 // 进度与结果以 .data/deploy-* 文件为准，relay 重启后照样可查（自愈）。
 const DEPLOY_SCRIPTS = {
   sync: 'sync-site.sh', // 拉取 GitHub 更新，有更新才构建发布，无更新立即跳过
   rebuild: 'deploy-site.sh', // 跳过更新检查，强制安装依赖并构建发布
+  upload: 'install-bundle.sh', // 安装本地部署包（GitHub 不可达时的备用通道）
 }
 const DEPLOY_LOG = path.join(DATA_DIR, 'deploy.log')
 const DEPLOY_STATUS = path.join(DATA_DIR, 'deploy-status.json')
+const BUNDLES_DIR = path.join(DATA_DIR, 'bundles')
 const DEPLOY_LOG_TAIL = 64 * 1024
+const MAX_BUNDLE = 256 * 1024 * 1024 // 部署包上限 256MB（源码包实际仅几 MB）
 
 function readTail(file, max) {
   try {
@@ -221,7 +225,7 @@ function deployView() {
   return { running: status.state === 'running', status, log: readTail(DEPLOY_LOG, DEPLOY_LOG_TAIL) }
 }
 
-function startDeploy(action) {
+function startDeploy(action, extraArgs = []) {
   const rel = DEPLOY_SCRIPTS[action]
   if (!rel) throw new Error('未知操作')
   if (deployState().state === 'running') return false
@@ -230,10 +234,11 @@ function startDeploy(action) {
   const scriptAbs = path.join(__dirname, rel).replace(/\\/g, '/')
   const logPath = DEPLOY_LOG.replace(/\\/g, '/')
   fs.mkdirSync(DATA_DIR, { recursive: true })
-  fs.writeFileSync(DEPLOY_LOG, `[${new Date().toISOString()}] 开始${action === 'rebuild' ? '强制重建' : '同步更新'}（${rel}）\n`)
-  // 固定命令白名单：脚本/日志路径进位置参数 $1/$2，不拼接任何用户输入。
+  const label = action === 'rebuild' ? '强制重建' : action === 'upload' ? '上传部署' : '同步更新'
+  fs.writeFileSync(DEPLOY_LOG, `[${new Date().toISOString()}] 开始${label}（${rel}）\n`)
+  // 固定命令白名单：日志路径进 $1，脚本与附加参数进 $2..，不拼接任何用户输入。
   // 包装层结束时把 bash 的退出码写进日志（printf 的 $? 取自 bash 的退出码）。
-  const child = spawn('bash', ['-c', '{ bash "$1" 2>&1; printf "\\n__EXIT__=%s\\n" "$?"; } >> "$2"', 'nexus-deploy', scriptAbs, logPath], {
+  const child = spawn('bash', ['-c', '{ log="$1"; shift; { bash "$@" 2>&1; printf "\\n__EXIT__=%s\\n" "$?"; } >> "$log"; }', 'nexus-deploy', logPath, scriptAbs, ...extraArgs], {
     cwd: path.join(__dirname, '..'),
     detached: true, // 独立进程组：脚本末尾 pm2 restart relay 也不中断部署
     stdio: ['ignore', 'ignore', 'ignore'],
@@ -292,8 +297,44 @@ async function handleApi(req, res, url) {
   if (p === '/relay/admin/api/deploy' && req.method === 'POST') {
     const body = await readJsonBody(req)
     const action = String(body.action || '')
-    if (!DEPLOY_SCRIPTS[action]) { send(res, 400, { error: '未知操作（仅支持 sync / rebuild）' }); return }
+    if (!DEPLOY_SCRIPTS[action] || action === 'upload') { send(res, 400, { error: '未知操作（仅支持 sync / rebuild，上传部署包请走 /deploy/upload）' }); return }
     if (!startDeploy(action)) { send(res, 409, { error: '已有部署任务在执行中，请等待完成' }); return }
+    send(res, 200, { ok: true, started: true })
+    return
+  }
+
+  if (p === '/relay/admin/api/deploy/upload' && req.method === 'POST') {
+    if (deployState().state === 'running') { send(res, 409, { error: '已有部署任务在执行中，请等待完成' }); return }
+    fs.mkdirSync(BUNDLES_DIR, { recursive: true })
+    const file = path.join(BUNDLES_DIR, `bundle-${Date.now().toString(36)}.tgz`)
+    const out = fs.createWriteStream(file)
+    let size = 0
+    let head = null // 前两字节：gzip 魔数 1f 8b
+    try {
+      await new Promise((resolve, reject) => {
+        req.on('data', (c) => {
+          size += c.length
+          if (size > MAX_BUNDLE) { reject(new Error('部署包超过 256MB 上限')); req.destroy(); return }
+          if (!head && c.length) head = c.subarray(0, Math.min(2, c.length))
+          out.write(c)
+        })
+        req.on('end', () => out.end(resolve))
+        req.on('error', reject)
+        out.on('error', reject)
+      })
+      if (size < 128) throw new Error('部署包为空或过小')
+      if (!head || head[0] !== 0x1f || head[1] !== 0x8b) throw new Error('部署包不是 .tgz（gzip）格式')
+    } catch (e) {
+      out.destroy()
+      try { fs.unlinkSync(file) } catch { /* 清理失败无害 */ }
+      send(res, 400, { error: (e && e.message) || '上传失败' })
+      return
+    }
+    if (!startDeploy('upload', [file.replace(/\\/g, '/')])) {
+      try { fs.unlinkSync(file) } catch { /* 清理失败无害 */ }
+      send(res, 409, { error: '已有部署任务在执行中，请等待完成' })
+      return
+    }
     send(res, 200, { ok: true, started: true })
     return
   }

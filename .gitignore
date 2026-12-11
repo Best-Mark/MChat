@@ -24,3 +24,6 @@ dist-apk/
 
 # 管理后台运行数据（服务端生成，不入库）
 .data/
+
+# 本地部署包（pack-source.sh 产物）
+nexuschat-deploy-*.tgz
