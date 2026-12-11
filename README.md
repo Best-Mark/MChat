@@ -52,6 +52,19 @@ npm run android -w @nexuschat/mobile
 
 Android 模拟器若无法连接 `ws://localhost:8787`，把 `apps/mobile/src/config.ts` 中的地址改为 `ws://10.0.2.2:8787`；真机改为电脑的局域网地址。
 
+### 桌面端（Windows / macOS / Linux）
+
+桌面端是 Electron 壳复用 web 端同一构建产物（core 为唯一真相源）；与 APP 端、Web 端走同一套 relay/P2P 协议，
+同一助记词身份可在任意端登录，多端互通互发。打包见 `docs/03-打包与分发.md`。
+
+```bash
+npm run desktop:dev      # 开发模式（需另开终端先 npm run dev）
+npm run desktop          # 构建当前系统安装包 → dist-desktop/ + release-assets/
+npx electron apps/desktop --dev   # 直连 vite 开发服务器调试
+```
+
+macOS 安装包只能在 macOS 上构建；未签名产物首次打开需右键 → 打开。
+
 ## 服务器部署（宝塔面板 · 仓库安装 / 更新）
 
 服务器要求：Node ≥ 20、git；跑 relay 另需 pm2。部署与更新一律走本仓库，不手工传文件。

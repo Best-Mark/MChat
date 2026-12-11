@@ -6,6 +6,7 @@ const REPO = 'https://github.com/Best-Mark/MChat'
 // 首选管理后台发布的最新地址（/relay/config），失败回落此静态地址
 const APK_URL = '/downloads/NexusChat-v1.0.0(1)-android.apk'
 const IOS_URL = '' // App Store 上架后填写
+const DESKTOP_URL = '' // 桌面安装包发布到 downloads/ 后填写（如 /downloads/NexusChat-v1.0.0-win-setup.exe）
 
 /**
  * 项目主页（白皮书式）：陈述项目理念、技术基础与技术路线。
@@ -161,6 +162,15 @@ export function Landing({ onEnter }: { onEnter: () => void }) {
             </div>
             {IOS_URL
               ? <a className="btn slim primary" href={IOS_URL} target="_blank" rel="noreferrer">前往下载</a>
+              : <span className="chip warn">即将开放</span>}
+          </div>
+          <div className="landing-download-row">
+            <div>
+              <div className="title-line">桌面版</div>
+              <div className="sub-line">{DESKTOP_URL ? 'Windows / macOS / Linux 桌面客户端' : 'Windows / macOS / Linux 构建中'}</div>
+            </div>
+            {DESKTOP_URL
+              ? <a className="btn slim primary" href={DESKTOP_URL} target="_blank" rel="noreferrer">下载安装包</a>
               : <span className="chip warn">即将开放</span>}
           </div>
           <div className="landing-download-row">

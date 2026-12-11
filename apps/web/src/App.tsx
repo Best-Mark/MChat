@@ -181,7 +181,10 @@ export default function App() {
   const [profileDraft, setProfileDraft] = useState<Profile>(emptyProfile())
   const avatarFileRef = useRef<HTMLInputElement | null>(null)
   const mediaInputRef = useRef<HTMLInputElement | null>(null)
-  const [entered, setEntered] = useState(false)
+  /** 桌面端（Electron）以 ?app=1 启动直达应用本体，不经过落地页 */
+  const [entered, setEntered] = useState(() => {
+    try { return new URLSearchParams(window.location.search).has('app') } catch { return false }
+  })
   /** 「检查更新」弹层：站点配置（公告/版本）+ 安装包下载进度 */
   const [siteCfg, setSiteCfg] = useState<SiteConfig | null>(null)
   const [siteCfgErr, setSiteCfgErr] = useState('')

@@ -48,10 +48,14 @@ fi
 chmod 644 "${SITE_ROOT}/index.html" 2>/dev/null || true
 chmod -R u=rwX,go=rX "${SITE_ROOT}/assets" "${SITE_ROOT}/downloads" 2>/dev/null || true
 
-# 发布安装包：仓库 release-assets/*.apk → 站点 downloads/（nginx 已放行 /downloads/，落地页下载按钮指向它）
-if compgen -G "release-assets/*.apk" > /dev/null; then
+# 发布安装包：仓库 release-assets/（Android APK + 桌面安装包）→ 站点 downloads/
+#（nginx 已放行 /downloads/，落地页下载按钮指向它）
+shopt -s nullglob
+release_files=(release-assets/*.apk release-assets/*.exe release-assets/*.dmg release-assets/*.AppImage release-assets/*.deb)
+shopt -u nullglob
+if [ "${#release_files[@]}" -gt 0 ]; then
   mkdir -p "${SITE_ROOT}/downloads"
-  cp release-assets/*.apk "${SITE_ROOT}/downloads/"
+  cp "${release_files[@]}" "${SITE_ROOT}/downloads/"
   echo "==> 已发布安装包到 ${SITE_ROOT}/downloads/"
 fi
 

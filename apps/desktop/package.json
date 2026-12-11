@@ -1,0 +1,19 @@
+{
+  "name": "@nexuschat/desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "NexusChat 桌面端（Windows / macOS / Linux）：Electron 壳复用 web 端同一构建产物",
+  "main": "main.cjs",
+  "author": "Best-Mark",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "icons": "node scripts/gen-icons.mjs",
+    "dist": "node scripts/build-desktop.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.7.0",
+    "electron-builder": "^26.0.0"
+  }
+}

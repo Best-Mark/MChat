@@ -25,6 +25,8 @@
     "mobile:start": "npm run start -w @nexuschat/mobile",
     "apk": "node scripts/build-apk.mjs",
     "aab": "node scripts/build-apk.mjs --aab",
+    "desktop": "node apps/desktop/scripts/build-desktop.mjs",
+    "desktop:dev": "npm run dev -w @nexuschat/desktop",
     "preview": "npm run preview -w @nexuschat/web"
   },
   "dependencies": {
@@ -35,5 +37,9 @@
     "react-native-nitro-modules": "0.35.0",
     "typescript": "^5.6.3",
     "vitest": "^2.1.8"
+  },
+  "allowScripts": {
+    "electron@45.7.0": true,
+    "electron-winstaller@5.4.0": true
   }
 }
