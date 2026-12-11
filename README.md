@@ -90,12 +90,14 @@ bash /www/wwwroot/mapp.7zan.com/scripts/sync-site.sh
 
 推送 GitHub 后 5 分钟内服务器自动同步上线，无需登录服务器。
 
-**relay（跨设备消息必须）**：无状态、只按主题转发密文，不持久化、不认识账号。一次性：
+**relay（跨设备消息必须）**：无状态、只按主题转发密文，不持久化、不认识账号。一次性（`ADMIN_TOKEN` 换成自己的强口令，管理后台登录用）：
 
 ```bash
 cd /www/wwwroot/mapp.7zan.com
-pm2 start scripts/dev-relay.mjs --name nexuschat-relay && pm2 save
+ADMIN_TOKEN='换成你的强口令' pm2 start scripts/dev-relay.mjs --name nexuschat-relay && pm2 save
 ```
+
+管理后台地址：`https://mapp.7zan.com/relay/admin`（登录令牌即 `ADMIN_TOKEN`）。可维护公告、自定义参数、各端版本信息，上传 APK 发布新版本（带上传进度条）；客户端「检查更新」与落地页下载按钮读取该配置。数据存站点 `.data/` 目录（nginx 已屏蔽点目录），安装包存 `downloads/`。未设置 `ADMIN_TOKEN` 时管理接口整体关闭，公开配置与 relay 不受影响。
 
 `deploy-site.sh`（含 `sync-site.sh` 自动同步触发的部署）检测到 pm2 托管的 `nexuschat-relay` 会随更新自动重启。nginx 站点配置（宝塔「网站 → 配置文件」）加 WebSocket 反代与源码屏蔽：
 

@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex, nofollow" />
+<title>NexusChat 管理后台</title>
+<style>
+  :root {
+    --bg: #12100c; --panel: #1c1913; --panel2: #262117; --line: #3a3223;
+    --text: #f3ede2; --muted: #a89c86; --accent: #e8b64c; --accent2: #c98a2d;
+    --ok: #7fc98a; --err: #e07a6a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.7 -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    padding: 24px 16px 60px;
+  }
+  .wrap { max-width: 860px; margin: 0 auto; }
+  h1 { font-size: 21px; margin: 0 0 4px; }
+  h2 { font-size: 16px; margin: 0 0 12px; color: var(--accent); }
+  .sub { color: var(--muted); font-size: 13px; margin: 0 0 22px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px;
+    padding: 18px; margin-bottom: 18px;
+  }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 4px; }
+  input, textarea {
+    width: 100%; background: var(--panel2); color: var(--text);
+    border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px;
+    font: inherit; outline: none;
+  }
+  input:focus, textarea:focus { border-color: var(--accent2); }
+  textarea { min-height: 76px; resize: vertical; }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; }
+  .row > * { flex: 1; min-width: 160px; }
+  button {
+    font: inherit; border: 0; border-radius: 9px; padding: 10px 18px;
+    cursor: pointer; background: var(--panel2); color: var(--text);
+    border: 1px solid var(--line);
+  }
+  button.primary { background: linear-gradient(90deg, var(--accent), var(--accent2)); color: #241a05; border: 0; font-weight: 600; }
+  button.danger { color: var(--err); }
+  button:disabled { opacity: .55; cursor: not-allowed; }
+  .actions { margin-top: 16px; display: flex; gap: 10px; flex-wrap: wrap; }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .toast {
+    position: fixed; left: 50%; top: 18px; transform: translateX(-50%);
+    background: var(--panel2); border: 1px solid var(--line); border-radius: 10px;
+    padding: 10px 18px; font-size: 14px; opacity: 0; transition: opacity .2s;
+    pointer-events: none; z-index: 10; max-width: 90vw;
+  }
+  .toast.show { opacity: 1; }
+  .toast.ok { border-color: var(--ok); }
+  .toast.err { border-color: var(--err); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+  th { color: var(--muted); font-weight: 500; }
+  .tag { display: inline-block; background: var(--panel2); border: 1px solid var(--line); border-radius: 99px; padding: 1px 10px; font-size: 12px; }
+  .tag.cur { border-color: var(--accent); color: var(--accent); }
+  .progress {
+    height: 10px; background: var(--panel2); border-radius: 99px; overflow: hidden; margin: 12px 0 6px;
+  }
+  .progress > i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .15s; }
+  .kv-row { display: flex; gap: 8px; margin-bottom: 8px; }
+  .kv-row input:first-child { flex: 0 0 34%; }
+  .kv-row button { flex: 0 0 auto; padding: 6px 12px; }
+  .file-pick {
+    border: 1px dashed var(--line); border-radius: 10px; padding: 16px;
+    text-align: center; color: var(--muted); cursor: pointer;
+  }
+  .file-pick.has { border-style: solid; color: var(--text); }
+  .muted { color: var(--muted); }
+  .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>NexusChat 管理后台</h1>
+  <p class="sub">站点参数与版本发布。所有改动即时对客户端生效；消息网络与本后台无关，中继不落任何消息。</p>
+  <div id="toast" class="toast"></div>
+
+  <!-- 登录 -->
+  <div id="loginCard" class="card">
+    <h2>登录</h2>
+    <label>管理令牌（relay 进程的 ADMIN_TOKEN）</label>
+    <input id="tokenInput" type="password" placeholder="输入管理令牌" autocomplete="current-password" />
+    <div class="actions">
+      <button class="primary" id="loginBtn">进入后台</button>
+    </div>
+    <p class="hint">令牌只保存在本浏览器会话中；忘记令牌可到服务器查看 relay 启动环境变量。</p>
+  </div>
+
+  <!-- 工作区 -->
+  <div id="workspace" style="display:none">
+    <div class="card">
+      <h2>公告与参数</h2>
+      <label>公告（留空则客户端不显示）</label>
+      <textarea id="announcement" placeholder="例如：v1.1 已发布，欢迎更新体验"></textarea>
+      <label>自定义参数（键值对，客户端可在配置接口读到）</label>
+      <div id="kvList"></div>
+      <button id="addKv" type="button">＋ 添加参数</button>
+      <div class="row">
+        <div>
+          <label>Web 端版本号</label>
+          <input id="webVersion" placeholder="0.1.0" />
+        </div>
+        <div>
+          <label>iOS 下载地址（留空显示筹备中）</label>
+          <input id="iosUrl" placeholder="https://apps.apple.com/..." />
+        </div>
+      </div>
+      <label>Web 端更新说明</label>
+      <textarea id="webNotes"></textarea>
+      <label>Android 更新说明（当前版本）</label>
+      <textarea id="androidNotes"></textarea>
+      <label>Android 最低支持 versionCode（低于此值客户端提示强制更新，0 = 不限制）</label>
+      <input id="minVersionCode" type="number" min="0" step="1" />
+      <div class="actions">
+        <button class="primary" id="saveConfig">保存配置</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>发布 Android 版本</h2>
+      <div class="row">
+        <div>
+          <label>版本号 versionName</label>
+          <input id="upName" placeholder="1.1.0" />
+        </div>
+        <div>
+          <label>构建号 versionCode（整数，需递增）</label>
+          <input id="upCode" type="number" min="1" step="1" placeholder="2" />
+        </div>
+      </div>
+      <label>更新说明</label>
+      <textarea id="upNotes" placeholder="本次更新内容"></textarea>
+      <label>安装包（.apk）</label>
+      <div id="filePick" class="file-pick">点击选择 APK 文件</div>
+      <input id="fileInput" type="file" accept=".apk,application/vnd.android.package-archive" style="display:none" />
+      <div class="progress" id="upProgressWrap" style="display:none"><i id="upProgress"></i></div>
+      <div class="hint" id="upProgressText" style="display:none">准备上传…</div>
+      <div class="actions">
+        <button class="primary" id="uploadBtn">发布新版本</button>
+        <button id="cancelUpload" style="display:none">取消</button>
+      </div>
+      <p class="hint">上传完成后，若新版本构建号不低于当前版本，将自动设为「当前版本」；也可在下表手动切换。</p>
+    </div>
+
+    <div class="card">
+      <h2>版本记录</h2>
+      <table>
+        <thead><tr><th>版本</th><th>构建号</th><th>大小</th><th>发布时间</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody id="updatesBody"></tbody>
+      </table>
+      <p class="hint">删除版本会同时删除服务器上的安装包文件，已下载的用户不受影响。</p>
+    </div>
+
+    <div class="actions">
+      <button id="logoutBtn">退出后台</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict'
+  var API = '/relay/admin/api'
+  var token = sessionStorage.getItem('nc-admin-token') || ''
+
+  function $(id) { return document.getElementById(id) }
+  function toast(msg, kind) {
+    var el = $('toast')
+    el.textContent = msg
+    el.className = 'toast show ' + (kind || '')
+    setTimeout(function () { el.className = 'toast' }, 2600)
+  }
+  function headers(json) {
+    var h = { 'Authorization': 'Bearer ' + token }
+    if (json) h['Content-Type'] = 'application/json'
+    return h
+  }
+  function fmtSize(n) {
+    if (n > 1048576) return (n / 1048576).toFixed(1) + ' MB'
+    if (n > 1024) return (n / 1024).toFixed(0) + ' KB'
+    return n + ' B'
+  }
+  function fmtTime(ts) {
+    var d = new Date(ts)
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0')
+      + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
+  }
+
+  function api(method, path, body) {
+    return fetch(API + path, {
+      method: method,
+      headers: headers(!!body),
+      body: body ? JSON.stringify(body) : undefined,
+    }).then(function (res) {
+      return res.json().catch(function () { return {} }).then(function (data) {
+        if (res.status === 401) { showLogin(); throw new Error('登录已失效，请重新登录') }
+        if (!res.ok) throw new Error(data.error || ('请求失败 ' + res.status))
+        return data
+      })
+    })
+  }
+
+  // ---------- 登录 ----------
+  function showLogin() {
+    token = ''
+    sessionStorage.removeItem('nc-admin-token')
+    $('loginCard').style.display = ''
+    $('workspace').style.display = 'none'
+  }
+  function showWorkspace() {
+    $('loginCard').style.display = 'none'
+    $('workspace').style.display = ''
+    refresh()
+  }
+
+  $('loginBtn').addEventListener('click', function () {
+    var t = $('tokenInput').value.trim()
+    if (!t) { toast('请输入管理令牌', 'err'); return }
+    token = t
+    api('POST', '/login', { token: t }).then(function (data) {
+      token = data.token
+      sessionStorage.setItem('nc-admin-token', token)
+      showWorkspace()
+    }).catch(function (e) { toast(e.message, 'err') })
+  })
+  $('tokenInput').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') $('loginBtn').click()
+  })
+  $('logoutBtn').addEventListener('click', function () { showLogin() })
+
+  // ---------- 配置 ----------
+  var kvCount = 0
+  function addKvRow(k, v) {
+    kvCount++
+    var row = document.createElement('div')
+    row.className = 'kv-row'
+    row.innerHTML = '<input placeholder="键（如 feature_x）" /><input placeholder="值" /><button type="button">删</button>'
+    row.children[0].value = k || ''
+    row.children[1].value = v || ''
+    row.children[2].addEventListener('click', function () { row.remove() })
+    $('kvList').appendChild(row)
+  }
+
+  function collectParams() {
+    var params = {}
+    var rows = $('kvList').querySelectorAll('.kv-row')
+    for (var i = 0; i < rows.length; i++) {
+      var k = rows[i].children[0].value.trim()
+      var v = rows[i].children[1].value
+      if (k) params[k] = v
+    }
+    return params
+  }
+
+  function fillConfig(config) {
+    $('announcement').value = config.announcement || ''
+    $('webVersion').value = (config.web && config.web.version) || ''
+    $('webNotes').value = (config.web && config.web.notes) || ''
+    $('iosUrl').value = (config.ios && config.ios.url) || ''
+    $('androidNotes').value = (config.android && config.android.notes) || ''
+    $('minVersionCode').value = (config.android && config.android.minVersionCode) || 0
+    $('kvList').innerHTML = ''
+    var params = config.params || {}
+    var keys = Object.keys(params)
+    for (var i = 0; i < keys.length; i++) addKvRow(keys[i], params[keys[i]])
+    if (keys.length === 0) addKvRow('', '')
+  }
+
+  $('addKv').addEventListener('click', function () { addKvRow('', '') })
+
+  $('saveConfig').addEventListener('click', function () {
+    api('PUT', '/config', {
+      announcement: $('announcement').value,
+      params: collectParams(),
+      web: { version: $('webVersion').value.trim(), notes: $('webNotes').value },
+      ios: { url: $('iosUrl').value.trim() },
+      android: { notes: $('androidNotes').value, minVersionCode: Number($('minVersionCode').value) || 0 },
+    }).then(function () {
+      toast('配置已保存', 'ok')
+    }).catch(function (e) { toast(e.message, 'err') })
+  })
+
+  // ---------- 发版 ----------
+  var pickedFile = null
+  var xhr = null
+
+  $('filePick').addEventListener('click', function () { $('fileInput').click() })
+  $('fileInput').addEventListener('change', function () {
+    pickedFile = this.files && this.files[0] ? this.files[0] : null
+    if (pickedFile) {
+      $('filePick').className = 'file-pick has'
+      $('filePick').textContent = pickedFile.name + '（' + fmtSize(pickedFile.size) + '）'
+    } else {
+      $('filePick').className = 'file-pick'
+      $('filePick').textContent = '点击选择 APK 文件'
+    }
+  })
+
+  $('cancelUpload').addEventListener('click', function () {
+    if (xhr) { xhr.abort(); xhr = null }
+  })
+
+  $('uploadBtn').addEventListener('click', function () {
+    var name = $('upName').value.trim()
+    var code = Math.floor(Number($('upCode').value))
+    if (!/^[\w.\-()+ ]{1,40}$/.test(name)) { toast('请填写正确的版本号（如 1.1.0）', 'err'); return }
+    if (!(code >= 1 && code <= 99999)) { toast('构建号需为 1..99999 的整数', 'err'); return }
+    if (!pickedFile) { toast('请选择 APK 文件', 'err'); return }
+
+    var qs = '?versionName=' + encodeURIComponent(name)
+      + '&versionCode=' + code
+      + '&notes=' + encodeURIComponent($('upNotes').value)
+    xhr = new XMLHttpRequest()
+    xhr.open('POST', API + '/upload' + qs)
+    xhr.setRequestHeader('Authorization', 'Bearer ' + token)
+    xhr.upload.onprogress = function (e) {
+      if (!e.lengthComputable) return
+      var pct = Math.round(e.loaded / e.total * 100)
+      $('upProgress').style.width = pct + '%'
+      $('upProgressText').textContent = '上传中 ' + pct + '%（' + fmtSize(e.loaded) + ' / ' + fmtSize(e.total) + '）'
+    }
+    xhr.onload = function () {
+      xhr = null
+      setUploadUi(false)
+      var data = {}
+      try { data = JSON.parse(xhr2Text(this)) } catch { /* 保持空对象 */ }
+      if (this.status >= 200 && this.status < 300) {
+        toast('发布成功', 'ok')
+        pickedFile = null
+        $('filePick').className = 'file-pick'
+        $('filePick').textContent = '点击选择 APK 文件'
+        $('fileInput').value = ''
+        $('upNotes').value = ''
+        if (data.config) fillConfig(data.config)
+        refresh()
+      } else if (this.status !== 0) {
+        toast(data.error || ('发布失败 ' + this.status), 'err')
+      }
+    }
+    xhr.onerror = function () { xhr = null; setUploadUi(false); toast('网络错误，上传失败', 'err') }
+    xhr.onabort = function () { xhr = null; setUploadUi(false); toast('已取消上传', '') }
+    setUploadUi(true)
+    xhr.send(pickedFile)
+  })
+
+  function xhr2Text(x) { return x.responseText || '{}' }
+
+  function setUploadUi(uploading) {
+    $('uploadBtn').disabled = uploading
+    $('cancelUpload').style.display = uploading ? '' : 'none'
+    $('upProgressWrap').style.display = uploading ? '' : 'none'
+    $('upProgressText').style.display = uploading ? '' : 'none'
+    if (uploading) {
+      $('upProgress').style.width = '0%'
+      $('upProgressText').textContent = '准备上传…'
+    }
+  }
+
+  // ---------- 版本记录 ----------
+  function renderUpdates(updates, config) {
+    var body = $('updatesBody')
+    if (!updates.length) {
+      body.innerHTML = '<tr><td colspan="6" class="muted">暂无发版记录，上传 APK 后自动出现。</td></tr>'
+      return
+    }
+    body.innerHTML = ''
+    for (var i = 0; i < updates.length; i++) {
+      (function (u) {
+        var isCur = config && config.android && config.android.versionCode === u.versionCode
+        var tr = document.createElement('tr')
+        tr.innerHTML =
+          '<td>' + u.versionName + '</td>' +
+          '<td>' + u.versionCode + '</td>' +
+          '<td>' + fmtSize(u.size) + '</td>' +
+          '<td>' + fmtTime(u.createdAt) + '</td>' +
+          '<td>' + (isCur ? '<span class="tag cur">当前版本</span>' : '<span class="tag">历史</span>') + '</td>' +
+          '<td></td>'
+        var cell = tr.children[5]
+        if (!isCur) {
+          var btnCur = document.createElement('button')
+          btnCur.textContent = '设为当前'
+          btnCur.addEventListener('click', function () {
+            api('POST', '/updates/' + u.id + '/promote').then(function (data) {
+              toast('已切换当前版本', 'ok')
+              if (data.config) fillConfig(data.config)
+              refresh()
+            }).catch(function (e) { toast(e.message, 'err') })
+          })
+          cell.appendChild(btnCur)
+          cell.appendChild(document.createTextNode(' '))
+        }
+        var btnDel = document.createElement('button')
+        btnDel.className = 'danger'
+        btnDel.textContent = '删除'
+        btnDel.addEventListener('click', function () {
+          if (!confirm('确认删除 v' + u.versionName + ' 的发版记录与安装包？')) return
+          api('DELETE', '/updates/' + u.id).then(function () {
+            toast('已删除', 'ok')
+            refresh()
+          }).catch(function (e) { toast(e.message, 'err') })
+        })
+        cell.appendChild(btnDel)
+        body.appendChild(tr)
+      })(updates[i])
+    }
+  }
+
+  // ---------- 刷新 ----------
+  function refresh() {
+    api('GET', '/config').then(function (data) {
+      fillConfig(data.config)
+      renderUpdates(data.updates || [], data.config)
+    }).catch(function (e) { toast(e.message, 'err') })
+  }
+
+  // ---------- 入口 ----------
+  if (token) {
+    api('GET', '/config').then(function () { showWorkspace() }).catch(function () { showLogin() })
+  } else {
+    showLogin()
+  }
+})()
+</script>
+</body>
+</html>

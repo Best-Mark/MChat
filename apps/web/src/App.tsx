@@ -33,6 +33,7 @@ import { RelayTransport } from '@nexuschat/core/relay-transport'
 import { P2PTransport, type ReceivedFile, type Transport } from '@nexuschat/core/transport'
 import type { Contact, PlainMessage, StoredMessage } from '@nexuschat/core/types'
 import { burnMessages, listContacts, listMessages, putContact, putMessage } from '@nexuschat/core/vault'
+import { APP_VERSION, compareVersions, downloadWithProgress, fetchSiteConfig, fmtBytes, siteConfigUrl, type SiteConfig } from './site-config'
 
 type Tab = 'chats' | 'contacts' | 'me'
 type PeerView = { did: string; name: string; addr: string; lastSeen: number }
@@ -103,7 +104,7 @@ export default function App() {
   const [draft, setDraft] = useState('')
   const [peers, setPeers] = useState<PeerView[]>([])
   const [toast, setToast] = useState<Toast | null>(null)
-  const [sheet, setSheet] = useState<'add' | 'qr' | 'logout' | 'media' | 'lock' | 'profile' | 'identity' | 'xfer' | null>(null)
+  const [sheet, setSheet] = useState<'add' | 'qr' | 'logout' | 'media' | 'lock' | 'profile' | 'identity' | 'xfer' | 'update' | null>(null)
   const [didInput, setDidInput] = useState('')
   const [aliasInput, setAliasInput] = useState('')
   /** 设备迁移：本机会话地址 + 扫到的新设备配对；进入前先选角色 */
@@ -134,6 +135,11 @@ export default function App() {
   const [profileDraft, setProfileDraft] = useState<Profile>(emptyProfile())
   const avatarFileRef = useRef<HTMLInputElement | null>(null)
   const [entered, setEntered] = useState(false)
+  /** 「检查更新」弹层：站点配置（公告/版本）+ 安装包下载进度 */
+  const [siteCfg, setSiteCfg] = useState<SiteConfig | null>(null)
+  const [siteCfgErr, setSiteCfgErr] = useState('')
+  const [dl, setDl] = useState<{ done: number; total: number | null } | null>(null)
+  const dlAbort = useRef<AbortController | null>(null)
   /** 「我的」二级页：菜单层级，点进去再操作 */
   const [subView, setSubView] = useState<'backup' | 'transfer' | null>(null)
   const [inputMode, setInputMode] = useState<'text' | 'voice'>('text')
@@ -1150,6 +1156,15 @@ export default function App() {
                 <span className="muted">›</span>
               </button>
 
+              <div className="section-title">关于</div>
+              <button className="list-item" onClick={() => void openUpdateSheet()}>
+                <div className="grow">
+                  <div className="title-line">检查更新</div>
+                  <div className="sub-line">当前 Web v{APP_VERSION} · 公告与安装包</div>
+                </div>
+                <span className="muted">›</span>
+              </button>
+
               <div className="section-title">账号</div>
               <button className="btn danger" onClick={() => setSheet('logout')}>退出登录 · 销毁本机聊天记录</button>
               <p className="muted small" style={{ lineHeight: 1.7, marginTop: 16 }}>
@@ -1318,6 +1333,76 @@ export default function App() {
         </div>
       )}
 
+      {sheet === 'update' && (
+        <div className="sheet-mask" onClick={() => setSheet(null)}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="grabber" />
+            <h3>检查更新</h3>
+            {siteCfgErr && <p className="small" style={{ color: 'var(--danger)' }}>{siteCfgErr}</p>}
+            {!siteCfg && !siteCfgErr && <p className="muted small">正在获取版本信息…</p>}
+            {siteCfg && (
+              <>
+                {siteCfg.announcement && (
+                  <div className="card" style={{ marginBottom: 12 }}>
+                    <div className="title-line">公告</div>
+                    <p className="muted small" style={{ lineHeight: 1.7 }}>{siteCfg.announcement}</p>
+                  </div>
+                )}
+                <div className="row between">
+                  <div>
+                    <div className="title-line">Web 端</div>
+                    <div className="sub-line">当前 v{APP_VERSION}{siteCfg.web?.version && compareVersions(siteCfg.web.version, APP_VERSION) > 0 ? ` · 可更新到 v${siteCfg.web.version}` : ' · 已是最新'}</div>
+                  </div>
+                  {siteCfg.web?.version && compareVersions(siteCfg.web.version, APP_VERSION) > 0 && (
+                    <button className="btn slim primary" onClick={() => location.reload()}>刷新页面更新</button>
+                  )}
+                </div>
+                <div className="divider" />
+                <div className="row between">
+                  <div>
+                    <div className="title-line">Android 端</div>
+                    <div className="sub-line">
+                      {siteCfg.android?.apkUrl ? `最新 v${siteCfg.android.versionName}${siteCfg.android.notes ? ` · ${siteCfg.android.notes}` : ''}` : '暂未开放下载'}
+                    </div>
+                  </div>
+                  {siteCfg.android?.apkUrl && (
+                    <button className="btn slim primary" disabled={!!dl} onClick={() => void downloadApk()}>
+                      {dl ? '下载中…' : '下载 APK'}
+                    </button>
+                  )}
+                </div>
+                {dl && (
+                  <>
+                    <div className="progress"><i style={{ width: `${dl.total ? Math.round(dl.done / dl.total * 100) : 100}%` }} /></div>
+                    <p className="muted small">
+                      {dl.total
+                        ? `${fmtBytes(dl.done)} / ${fmtBytes(dl.total)}（${Math.round(dl.done / dl.total * 100)}%）`
+                        : `${fmtBytes(dl.done)} 已下载…`}
+                    </p>
+                    <button className="btn slim" onClick={() => dlAbort.current?.abort()}>取消下载</button>
+                  </>
+                )}
+                {siteCfg.ios?.url && (
+                  <>
+                    <div className="divider" />
+                    <div className="row between">
+                      <div>
+                        <div className="title-line">iOS 端</div>
+                        <div className="sub-line">TestFlight / App Store</div>
+                      </div>
+                      <a className="btn slim primary" href={siteCfg.ios.url} target="_blank" rel="noreferrer">前往下载</a>
+                    </div>
+                  </>
+                )}
+                {siteCfg.web?.notes && <p className="muted small" style={{ lineHeight: 1.7, marginTop: 12 }}>{siteCfg.web.notes}</p>}
+              </>
+            )}
+            {!siteCfg && !siteCfgErr && null}
+            {siteCfgErr && <button className="btn slim" style={{ marginTop: 10 }} onClick={() => void openUpdateSheet()}>重试</button>}
+          </div>
+        </div>
+      )}
+
       {sheet === 'logout' && (
         <div className="modal-mask" onClick={() => setSheet(null)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -1345,6 +1430,38 @@ export default function App() {
       {toast && <div className={`toast ${toast.kind ?? ''}`}>{toast.text}</div>}
     </div>
   )
+
+  /** 打开「检查更新」弹层：拉站点配置（超时/失败显示错误态，可重试） */
+  async function openUpdateSheet() {
+    setSheet('update')
+    setSiteCfg(null)
+    setSiteCfgErr('')
+    try {
+      setSiteCfg(await fetchSiteConfig())
+    } catch (e) {
+      setSiteCfgErr((e as Error).message || '获取版本信息失败')
+    }
+  }
+
+  /** 下载 APK（流式上报进度；老 WebView 不支持流时整包下载后保存） */
+  async function downloadApk() {
+    const url = siteCfg?.android?.apkUrl
+    if (!url || dl) return
+    const abs = url.startsWith('http') ? url : `${siteConfigUrl().replace(/\/relay\/config$/, '')}${url}`
+    const ctrl = new AbortController()
+    dlAbort.current = ctrl
+    setDl({ done: 0, total: null })
+    try {
+      await downloadWithProgress(abs, (done, total) => setDl({ done, total }), ctrl.signal)
+      showToast('安装包已保存，请打开文件安装', 'ok')
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') showToast('已取消下载', undefined)
+      else showToast((e as Error).message || '下载失败', 'error')
+    } finally {
+      dlAbort.current = null
+      setDl(null)
+    }
+  }
 
   function addContactFor(did: string, name: string) {
     if (!identity) return

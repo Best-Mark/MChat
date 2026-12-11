@@ -1,5 +1,9 @@
+import { useEffect, useState } from 'react'
+import { fetchSiteConfig } from '../site-config'
+
 const REPO = 'https://github.com/Best-Mark/MChat'
 // 安装包放在站点 downloads/ 目录（相对路径，域名不写死）；打包见 docs/03-打包与分发.md
+// 首选管理后台发布的最新地址（/relay/config），失败回落此静态地址
 const APK_URL = '/downloads/NexusChat-v1.0.0(1)-android.apk'
 const IOS_URL = '' // App Store 上架后填写
 
@@ -9,6 +13,20 @@ const IOS_URL = '' // App Store 上架后填写
  * 社区共建，为将来的生态扩展（含数字货币等主流场景）留好位置。
  */
 export function Landing({ onEnter }: { onEnter: () => void }) {
+  const [apkUrl, setApkUrl] = useState(APK_URL)
+  const [apkNote, setApkNote] = useState('下载 APK 直接安装（需允许安装未知来源）')
+
+  // 安装包地址以管理后台发布为准；配置不可达时保持静态回落，不阻塞页面
+  useEffect(() => {
+    let alive = true
+    void fetchSiteConfig().then((cfg) => {
+      if (!alive || !cfg.android?.apkUrl) return
+      setApkUrl(cfg.android.apkUrl)
+      if (cfg.android.notes) setApkNote(cfg.android.notes)
+    }).catch(() => { /* 静默回落静态地址 */ })
+    return () => { alive = false }
+  }, [])
+
   return (
     <div className="landing-page">
       <div className="landing-wrap">
@@ -123,10 +141,10 @@ export function Landing({ onEnter }: { onEnter: () => void }) {
           <div className="landing-download-row">
             <div>
               <div className="title-line">Android</div>
-              <div className="sub-line">{APK_URL ? '下载 APK 直接安装（需允许安装未知来源）' : '原生客户端开发中，即将开放下载'}</div>
+              <div className="sub-line">{apkUrl ? apkNote : '原生客户端开发中，即将开放下载'}</div>
             </div>
-            {APK_URL
-              ? <a className="btn slim primary" href={APK_URL} target="_blank" rel="noreferrer">下载 APK</a>
+            {apkUrl
+              ? <a className="btn slim primary" href={apkUrl} target="_blank" rel="noreferrer">下载 APK</a>
               : <span className="chip warn">即将开放</span>}
           </div>
           <div className="landing-download-row">

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ActivityIndicator, Alert, Clipboard, Image, Modal, SafeAreaView, ScrollView, StatusBar, StyleSheet,
+  ActivityIndicator, Alert, Clipboard, Image, Linking, Modal, SafeAreaView, ScrollView, StatusBar, StyleSheet,
   Text, TextInput, TouchableOpacity, View,
 } from 'react-native'
 import DocumentPicker from 'react-native-document-picker'
@@ -17,7 +17,7 @@ import {
   type Contact, type IdentityMaterial, type LockStatus, type Peer, type PlainMessage, type Profile, type TransferPairing,
   type StoredMessage, type Transport, type TransferMode,
 } from '@nexuschat/core'
-import { RELAY_URLS } from './config'
+import { APP_VERSION_CODE, APP_VERSION_NAME, configUrl, RELAY_URLS } from './config'
 import { initPlatform, supportsBiometric } from './platform'
 
 type Screen = 'chats' | 'contacts' | 'me' | 'backup' | 'transfer'
@@ -84,6 +84,50 @@ export default function App() {
   const pendingIdentity = useRef<IdentityMaterial | null>(null)
 
   const notify = useCallback((title: string, message?: string) => Alert.alert(title, message), [])
+
+  /** 检查更新：对比站点配置里的 Android versionCode，有新版弹窗引导下载 */
+  const [updateBusy, setUpdateBusy] = useState(false)
+  const checkUpdate = useCallback(() => {
+    if (updateBusy) return
+    setUpdateBusy(true)
+    const timer = setTimeout(() => setUpdateBusy(false), 10000)
+    void fetch(configUrl(), { cache: 'no-store' })
+      .then((res) => {
+        if (!res.ok) throw new Error(`配置服务返回 ${res.status}`)
+        return res.json()
+      })
+      .then((cfg: { android?: { versionName?: string; versionCode?: number; apkUrl?: string; notes?: string } }) => {
+        clearTimeout(timer)
+        setUpdateBusy(false)
+        const remote = cfg.android || {}
+        const code = Number(remote.versionCode) || 0
+        if (code > APP_VERSION_CODE && remote.apkUrl) {
+          Alert.alert(
+            `发现新版本 v${remote.versionName || code}`,
+            remote.notes ? `更新内容：${remote.notes}` : '是否前往下载安装包？',
+            [
+              { text: '稍后', style: 'cancel' },
+              {
+                text: '前往下载',
+                onPress: () => {
+                  const abs = /^https?:/.test(remote.apkUrl || '')
+                    ? remote.apkUrl!
+                    : `${configUrl().replace(/\/relay\/config$/, '')}${remote.apkUrl}`
+                  void Linking.openURL(abs).catch(() => notify('无法打开下载页', '请稍后重试'))
+                },
+              },
+            ],
+          )
+        } else {
+          notify('已是最新版本', `当前 v${APP_VERSION_NAME}（${APP_VERSION_CODE}）`)
+        }
+      })
+      .catch((e: Error) => {
+        clearTimeout(timer)
+        setUpdateBusy(false)
+        notify('检查更新失败', e.message || '网络不可达')
+      })
+  }, [notify, updateBusy])
 
   const refreshPlain = useCallback(async (ms: StoredMessage[], me: IdentityMaterial, cs: Contact[]) => {
     const map: Record<string, string> = {}
@@ -833,6 +877,17 @@ export default function App() {
                   <View style={{ flex: 1 }}>
                     <Text style={styles.title}>聊天记录迁移</Text>
                     <Text style={styles.muted}>先选角色 · 新设备展示配对码 · 旧设备识别后自动传</Text>
+                  </View>
+                  <Text style={styles.link}>›</Text>
+                </View>
+              </TouchableOpacity>
+
+              <Text style={styles.section}>关于</Text>
+              <TouchableOpacity style={styles.card} onPress={checkUpdate} disabled={updateBusy}>
+                <View style={styles.rowBetween}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.title}>检查更新</Text>
+                    <Text style={styles.muted}>{updateBusy ? '正在检查…' : `当前 v${APP_VERSION_NAME}（${APP_VERSION_CODE}）`}</Text>
                   </View>
                   <Text style={styles.link}>›</Text>
                 </View>
