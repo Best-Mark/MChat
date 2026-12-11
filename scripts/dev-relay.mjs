@@ -8,6 +8,15 @@ const port = Number(process.env.RELAY_PORT || 8787)
 const topics = new Map()
 const wss = new WebSocketServer({ port })
 
+// 监听失败（端口占用等）显式退出让 pm2 拉起，而不是僵死在线程上发 502
+wss.on('error', (err) => {
+  console.error(`relay 监听失败（port=${port}）：${err.message}`)
+  process.exit(1)
+})
+wss.on('listening', () => {
+  console.log(`NexusChat dev relay listening on ws://localhost:${port}`)
+})
+
 wss.on('connection', (socket) => {
   const subscriptions = new Set()
   socket.on('message', (raw) => {
@@ -31,4 +40,3 @@ wss.on('connection', (socket) => {
   })
 })
 
-console.log(`NexusChat dev relay listening on ws://localhost:${port}`)
