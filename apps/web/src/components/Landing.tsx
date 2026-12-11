@@ -174,7 +174,7 @@ export function Landing({ onEnter }: { onEnter: () => void }) {
 
         <div className="landing-footer">
           NexusChat · 去中心化 · 端到端加密 · 密钥即身份 · 永久免费<br />
-          本项目以隐私与安全为初衷，愿它经得起时间的考验。
+          本项目以隐私与安全为初衷。不管多难，因为你在，所以它存在。
         </div>
       </div>
     </div>
