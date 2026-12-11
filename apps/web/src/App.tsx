@@ -81,15 +81,50 @@ function dayLabel(ts: number) {
   return `${d.getMonth() + 1}月${d.getDate()}日`
 }
 
-const describeBody = (p: PlainMessage) =>
-  p.kind === 'voice' ? `[语音 ${fmtVoice(p.voice?.durationMs ?? 0)}]`
-    : p.kind === 'media' ? `[媒体] ${p.media?.name ?? '附件'}`
-      : (p.text ?? '')
+/** 单个附件上限：附件随信封端到端内联传输（与语音同通道），太大顶不住传输与本机存储 */
+const MEDIA_MAX_BYTES = 10 * 1024 * 1024
+
+type MediaView = { url: string; kind: 'image' | 'video' | 'file'; name: string; size: number; caption?: string }
+
+const mediaKindOf = (mime?: string, name?: string): MediaView['kind'] => {
+  const m = (mime || '').toLowerCase()
+  if (m.startsWith('image/')) return 'image'
+  if (m.startsWith('video/')) return 'video'
+  const ext = (name || '').split('.').pop()?.toLowerCase() ?? ''
+  if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif'].includes(ext)) return 'image'
+  if (['mp4', 'mov', 'webm', 'm4v'].includes(ext)) return 'video'
+  return 'file'
+}
+
+const describeBody = (p: PlainMessage) => {
+  if (p.kind === 'voice') return `[语音 ${fmtVoice(p.voice?.durationMs ?? 0)}]`
+  if (p.kind === 'media') {
+    const m = p.media
+    if (!m) return '[附件]'
+    if (!m.dataB64) return `[媒体] ${m.name ?? '附件'}` // 旧版占位消息：只有文件名没有附件内容
+    const k = mediaKindOf(m.mime, m.name)
+    return k === 'image' ? '[图片]' : k === 'video' ? '[视频]' : `[文件] ${m.name}`
+  }
+  return p.text ?? ''
+}
 
 const voiceUrlOf = (p: PlainMessage) =>
   p.kind === 'voice' && p.voice
     ? URL.createObjectURL(new Blob([fromB64(p.voice.dataB64) as unknown as BlobPart], { type: p.voice.mime }))
     : undefined
+
+const mediaViewOf = (p: PlainMessage): MediaView | undefined => {
+  const m = p.media
+  const data = m?.dataB64
+  if (p.kind !== 'media' || !m || !data) return undefined
+  return {
+    url: URL.createObjectURL(new Blob([fromB64(data) as unknown as BlobPart], { type: m.mime || 'application/octet-stream' })),
+    kind: mediaKindOf(m.mime, m.name),
+    name: m.name,
+    size: m.size,
+    caption: p.text || undefined,
+  }
+}
 
 const EMOJIS = ['😀', '😁', '😂', '🤣', '😊', '😍', '😘', '🤔', '😅', '😭', '😎', '👍', '🙏', '💪', '🔥', '✨', '🎉', '❤️', '💙', '🌙', '⭐', '🚀', '☕', '✅']
 
@@ -119,7 +154,13 @@ export default function App() {
   const [transferId, setTransferId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [exportBusy, setExportBusy] = useState(false)
-  const [mediaName, setMediaName] = useState('图片-演示.jpg')
+  /** 媒体发送：两步流（选择 → 预览确认）；已解密附件的展示地址按消息 id 缓存 */
+  const [mediaFile, setMediaFile] = useState<File | null>(null)
+  const [mediaPreview, setMediaPreview] = useState<{ url: string; kind: MediaView['kind'] } | null>(null)
+  const [mediaCaption, setMediaCaption] = useState('')
+  const [mediaViews, setMediaViews] = useState<Record<string, MediaView>>({})
+  /** 图片全屏查看 */
+  const [viewer, setViewer] = useState<string | null>(null)
   const [log, setLog] = useState<string[]>([])
   const [locked, setLocked] = useState(false)
   const [lockBio, setLockBio] = useState(false)
@@ -139,6 +180,7 @@ export default function App() {
   const [profile, setProfile] = useState<Profile>(emptyProfile())
   const [profileDraft, setProfileDraft] = useState<Profile>(emptyProfile())
   const avatarFileRef = useRef<HTMLInputElement | null>(null)
+  const mediaInputRef = useRef<HTMLInputElement | null>(null)
   const [entered, setEntered] = useState(false)
   /** 「检查更新」弹层：站点配置（公告/版本）+ 安装包下载进度 */
   const [siteCfg, setSiteCfg] = useState<SiteConfig | null>(null)
@@ -189,9 +231,18 @@ export default function App() {
 
   const addLog = useCallback((line: string) => setLog((prev) => [`${timeOf(Date.now())} ${line}`, ...prev].slice(0, 8)), [])
 
+  /** 图片全屏查看：Esc 关闭 */
+  useEffect(() => {
+    if (!viewer) return
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setViewer(null) }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [viewer])
+
   const refreshPlain = useCallback(async (ms: StoredMessage[], me: IdentityMaterial, cs: Contact[]) => {
     const map: Record<string, string> = {}
     const urls: Record<string, string> = {}
+    const medias: Record<string, MediaView> = {}
     for (const m of ms) {
       try {
         const contact = cs.find((c) => c.did === m.chatDid)
@@ -201,12 +252,15 @@ export default function App() {
         map[m.id] = describeBody(p)
         const url = voiceUrlOf(p)
         if (url) urls[m.id] = url
+        const mv = mediaViewOf(p)
+        if (mv) medias[m.id] = mv
       } catch {
         map[m.id] = '[无法解密 · 密钥不可用]'
       }
     }
     setPlain(map)
     setVoiceUrls(urls)
+    setMediaViews(medias)
   }, [])
 
   const reload = useCallback(async (me: IdentityMaterial) => {
@@ -263,6 +317,8 @@ export default function App() {
           setPlain((prev) => ({ ...prev, [stored.id]: describeBody(body) }))
           const url = voiceUrlOf(body)
           if (url) setVoiceUrls((prev) => ({ ...prev, [stored.id]: url }))
+          const mvIn = mediaViewOf(body)
+          if (mvIn) setMediaViews((prev) => ({ ...prev, [stored.id]: mvIn }))
           showToast(`收到 ${contactDisplayName(from)} 的消息`, 'ok')
         } catch {
           showToast('收到一条无法解密的消息', 'error')
@@ -599,6 +655,8 @@ export default function App() {
       setPlain((prev) => ({ ...prev, [stored.id]: describeBody(body) }))
       const url = voiceUrlOf(body)
       if (url) setVoiceUrls((prev) => ({ ...prev, [stored.id]: url }))
+      const mvOut = mediaViewOf(body)
+      if (mvOut) setMediaViews((prev) => ({ ...prev, [stored.id]: mvOut }))
       setSheet(null)
       return true
     } catch (e) {
@@ -618,16 +676,56 @@ export default function App() {
     })
   }
 
+  function clearMediaPick() {
+    if (mediaPreview) URL.revokeObjectURL(mediaPreview.url)
+    setMediaFile(null)
+    setMediaPreview(null)
+    setMediaCaption('')
+  }
+
+  function pickMedia(kind: 'image' | 'video' | 'file') {
+    const el = mediaInputRef.current
+    if (!el) return
+    el.accept = kind === 'image' ? 'image/*' : kind === 'video' ? 'video/*' : ''
+    el.value = ''
+    el.click()
+  }
+
+  function onMediaPicked(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0]
+    e.target.value = ''
+    if (!f) return
+    if (f.size > MEDIA_MAX_BYTES) {
+      showToast(`附件过大（${fmtBytes(f.size)}），单个附件上限 ${fmtBytes(MEDIA_MAX_BYTES)}`, 'error')
+      return
+    }
+    setMediaFile(f)
+    setMediaCaption('')
+    setMediaPreview({ url: URL.createObjectURL(f), kind: mediaKindOf(f.type, f.name) })
+  }
+
   function sendMedia() {
-    if (!identity || !activeChat) return
-    const cid = `bafy${toHex(randomBytes(12))}`
-    void sendMessage({
-      kind: 'media',
-      from: identity.did,
-      to: activeChat.did,
-      media: { cid, name: mediaName || '附件', size: 1024 * 512, keyB64: toB64(randomBytes(32)) },
-      ts: Date.now(),
-    })
+    if (!identity || !activeChat || !mediaFile) return
+    const file = mediaFile
+    const caption = mediaCaption.trim()
+    void (async () => {
+      let dataB64: string
+      try {
+        dataB64 = toB64(new Uint8Array(await file.arrayBuffer()))
+      } catch (e) {
+        showToast(`读取附件失败：${(e as Error).message}`, 'error')
+        return
+      }
+      const ok = await sendMessage({
+        kind: 'media',
+        from: identity.did,
+        to: activeChat.did,
+        media: { name: file.name || '附件', size: file.size, mime: file.type || 'application/octet-stream', dataB64 },
+        text: caption || undefined,
+        ts: Date.now(),
+      })
+      if (ok) clearMediaPick()
+    })()
   }
 
   async function addContact() {
@@ -928,16 +1026,37 @@ export default function App() {
             {messages.filter((m) => m.chatDid === activeChat.did).map((m, idx, arr) => {
               const day = dayLabel(m.ts)
               const showDay = idx === 0 || dayLabel(arr[idx - 1].ts) !== day
+              const mv = mediaViews[m.id]
               return (
                 <Fragment key={m.id}>
                   {showDay && <div className="day-divider">{day}</div>}
                   <div className={`msg ${m.direction === 'out' ? 'out' : 'in'}`}>
                     <div className="bubble">
-                      {voiceUrls[m.id]
-                        ? <audio className="voice-audio" controls src={voiceUrls[m.id]} />
-                        : <div>{plain[m.id] ?? '…'}</div>}
+                      {voiceUrls[m.id] ? (
+                        <audio className="voice-audio" controls src={voiceUrls[m.id]} />
+                      ) : mv ? (
+                        <div className="msg-media">
+                          {mv.kind === 'image' ? (
+                            <img className="media-img" src={mv.url} alt={mv.name} onClick={() => setViewer(mv.url)} />
+                          ) : mv.kind === 'video' ? (
+                            <video className="media-video" src={mv.url} controls preload="metadata" />
+                          ) : (
+                            <a className="media-file" href={mv.url} download={mv.name}>
+                              <span className="ic">📄</span>
+                              <span className="grow">
+                                <div className="title-line ellipsis">{mv.name}</div>
+                                <div className="sub-line">{fmtBytes(mv.size)}</div>
+                              </span>
+                              <span className="link">下载</span>
+                            </a>
+                          )}
+                          {mv.caption && <div className="media-caption">{mv.caption}</div>}
+                        </div>
+                      ) : (
+                        <div>{plain[m.id] ?? '…'}</div>
+                      )}
                       {m.mediaCid && <div className="small mono muted" style={{ marginTop: 6 }}>CID {m.mediaCid.slice(0, 20)}…</div>}
-                      <div className="msg-time">{timeOf(m.ts)} · {m.envelope.kind === 'text' ? '端到端密文' : m.envelope.kind === 'voice' ? '加密语音' : '媒体元数据密文'}</div>
+                      <div className="msg-time">{timeOf(m.ts)} · {m.envelope.kind === 'text' ? '端到端密文' : m.envelope.kind === 'voice' ? '加密语音' : '加密附件'}</div>
                     </div>
                   </div>
                 </Fragment>
@@ -988,7 +1107,7 @@ export default function App() {
                 <button className="icon-btn" title="表情" onClick={() => setEmojiOpen((v) => !v)}>☺</button>
                 {draft.trim()
                   ? <button className="btn primary slim" style={{ width: 'auto' }} disabled={busy} onClick={sendText}>发送</button>
-                  : <button className="icon-btn" title="发送媒体消息" onClick={() => setSheet('media')}>＋</button>}
+                  : <button className="icon-btn" title="发送媒体消息" onClick={() => { clearMediaPick(); setSheet('media') }}>＋</button>}
               </>
             ) : (
               <button
@@ -1023,7 +1142,7 @@ export default function App() {
           <div className="card accent">
             <div className="title-line">身份封印 · 导出纯净度</div>
             <p className="muted small" style={{ lineHeight: 1.7 }}>
-              备份仅包含密文消息、时间戳、发送方公钥与媒体 CID；使用你的备份密钥加密，并用 Ed25519 对文件头签名。
+              备份仅包含密文消息与附件（均为密文）、时间戳与发送方公钥；使用你的备份密钥加密，并用 Ed25519 对文件头签名。
               助记词、私钥与会话密钥不会进入文件。其他身份导入会被直接拒绝。
             </p>
           </div>
@@ -1409,18 +1528,60 @@ export default function App() {
       )}
 
       {sheet === 'media' && (
-        <div className="sheet-mask" onClick={() => setSheet(null)}>
+        <div className="sheet-mask" onClick={() => { setSheet(null); clearMediaPick() }}>
           <div className="sheet" onClick={(e) => e.stopPropagation()}>
             <div className="grabber" />
-            <h3>发送媒体消息（演示）</h3>
-            <p className="muted small">随机 AES-256 密钥加密文件，密钥随元数据密文发送；CID 指向去中心化存储。</p>
-            <label>文件名</label>
-            <input className="field" value={mediaName} onChange={(e) => setMediaName(e.target.value)} />
-            <div style={{ height: 16 }} />
-            <button className="btn primary" disabled={busy} onClick={sendMedia}>{busy ? '发送中…' : '发送加密媒体消息'}</button>
+            {!mediaFile ? (
+              <>
+                <h3>发送媒体消息</h3>
+                <p className="muted small">附件加密后随消息端到端传输，仅收发双方能解开，不经任何服务器存储；单个附件上限 10MB。</p>
+                <div className="attach-grid">
+                  <button className="attach-tile" onClick={() => pickMedia('image')}>
+                    <span className="ic">🖼️</span>照片
+                  </button>
+                  <button className="attach-tile" onClick={() => pickMedia('video')}>
+                    <span className="ic">🎬</span>视频
+                  </button>
+                  <button className="attach-tile" onClick={() => pickMedia('file')}>
+                    <span className="ic">📄</span>文件
+                  </button>
+                </div>
+                <button className="btn" onClick={() => { setSheet(null); clearMediaPick() }}>取消</button>
+              </>
+            ) : (
+              <>
+                <h3>发送前确认</h3>
+                <div className="attach-preview">
+                  {mediaPreview && mediaPreview.kind === 'image' ? (
+                    <img
+                      src={mediaPreview.url}
+                      alt=""
+                      onClick={() => setViewer(mediaPreview.url)}
+                      onError={() => setMediaPreview((p) => (p ? { ...p, kind: 'file' } : p))}
+                    />
+                  ) : mediaPreview && mediaPreview.kind === 'video' ? (
+                    <video src={mediaPreview.url} controls preload="metadata" />
+                  ) : (
+                    <div className="attach-file-card">
+                      <span className="ic">📄</span>
+                      <div className="grow">
+                        <div className="title-line ellipsis">{mediaFile.name || '附件'}</div>
+                        <div className="sub-line">{fmtBytes(mediaFile.size)}</div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <div className="small muted">{mediaFile.name || '附件'} · {fmtBytes(mediaFile.size)} · 加密后端到端发送</div>
+                <div style={{ height: 10 }} />
+                <input className="field" placeholder="添加说明（可选）…" value={mediaCaption} onChange={(e) => setMediaCaption(e.target.value)} />
+                <button className="btn primary" disabled={busy} onClick={sendMedia}>{busy ? '发送中…' : '发送'}</button>
+                <button className="btn" onClick={clearMediaPick}>重新选择</button>
+              </>
+            )}
           </div>
         </div>
       )}
+      <input ref={mediaInputRef} data-input="media" type="file" style={{ display: 'none' }} onChange={onMediaPicked} />
 
       {sheet === 'lock' && (
         <div className="sheet-mask" onClick={() => setSheet(null)}>
@@ -1557,6 +1718,12 @@ export default function App() {
         />
       )}
 
+      {viewer && (
+        <div className="media-viewer" onClick={() => setViewer(null)}>
+          <button className="viewer-close" title="关闭" onClick={() => setViewer(null)}>✕</button>
+          <img src={viewer} alt="" />
+        </div>
+      )}
       {toast && <div className={`toast ${toast.kind ?? ''}`}>{toast.text}</div>}
     </div>
   )

@@ -59,6 +59,30 @@ describe('身份与加密', () => {
     expect(got.voice?.durationMs).toBe(3200)
     expect(got.voice?.dataB64).toBe(body.voice?.dataB64)
   })
+
+  it('附件消息随信封端到端传输（内联 dataB64）', async () => {
+    const alice = createIdentity()
+    const bob = createIdentity()
+    const body: PlainMessage = {
+      kind: 'media',
+      from: alice.did,
+      to: bob.did,
+      media: {
+        name: '照片.jpg',
+        size: 4,
+        mime: 'image/jpeg',
+        dataB64: toB64(new Uint8Array([9, 8, 7, 6])),
+      },
+      text: '一张照片',
+      ts: Date.now(),
+    }
+    const env = await sealMessage(body, alice, bob.xPubHex)
+    const got = await openMessage(env, bob, alice.xPubHex, alice.edPubHex)
+    expect(got.kind).toBe('media')
+    expect(got.media?.dataB64).toBe(body.media?.dataB64)
+    expect(got.media?.mime).toBe('image/jpeg')
+    expect(got.text).toBe('一张照片')
+  })
 })
 
 describe('备份身份隔离与纯净度', () => {

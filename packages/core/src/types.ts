@@ -3,7 +3,17 @@ export type PlainMessage = {
   from: string
   to: string
   text?: string
-  media?: { cid: string; name: string; size: number; keyB64: string }
+  media?: {
+    name: string
+    size: number
+    mime?: string
+    /** 附件内容（base64）：随信封端到端加密传输（与语音同通道），不经任何服务器 */
+    dataB64?: string
+    /** 去中心化存储 CID（扩展预留；内联传输时无） */
+    cid?: string
+    /** 存储加密密钥（扩展预留；内联传输时无） */
+    keyB64?: string
+  }
   /** 语音消息：录音随信封端到端传输，不经过任何存储服务 */
   voice?: { dataB64: string; mime: string; durationMs: number }
   /** 交易意图：加密传输的链上转账请求 */

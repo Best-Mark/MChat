@@ -25,6 +25,44 @@ type OnboardStep = 'welcome' | 'create' | 'import' | 'lock'
 
 const timeOf = (ts: number) => new Date(ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 
+/** 单个附件上限：附件随信封端到端内联传输（与 web 同口径） */
+const MEDIA_MAX_BYTES = 10 * 1024 * 1024
+
+const fmtBytes = (n: number) =>
+  n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : n >= 1024 ? `${Math.round(n / 1024)}KB` : `${n}B`
+
+const mediaKindOf = (mime?: string, name?: string): 'image' | 'video' | 'file' => {
+  const m = (mime || '').toLowerCase()
+  if (m.startsWith('image/')) return 'image'
+  if (m.startsWith('video/')) return 'video'
+  const ext = (name || '').split('.').pop()?.toLowerCase() ?? ''
+  if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif'].includes(ext)) return 'image'
+  if (['mp4', 'mov', 'webm', 'm4v'].includes(ext)) return 'video'
+  return 'file'
+}
+
+const plainLabel = (body: PlainMessage) => {
+  if (body.kind === 'voice') return '[语音消息]'
+  if (body.kind === 'media') {
+    const m = body.media
+    if (!m) return '[附件]'
+    if (!m.dataB64) return `[媒体] ${m.name ?? '附件'}` // 旧版占位消息：只有文件名没有附件内容
+    const k = mediaKindOf(m.mime, m.name)
+    return k === 'image' ? '[图片]' : k === 'video' ? '[视频]' : `[文件] ${m.name}`
+  }
+  return body.text ?? ''
+}
+
+const kindTagOf = (kind: string) => (kind === 'text' ? '端到端密文' : kind === 'voice' ? '加密语音' : '加密附件')
+
+/** 图片附件 → dataURI（RN <Image> 直接渲染，零额外依赖） */
+const imageRefOf = (body: PlainMessage): { uri: string; caption?: string } | undefined => {
+  const m = body.media
+  if (body.kind !== 'media' || !m?.dataB64) return undefined
+  if (mediaKindOf(m.mime, m.name) !== 'image') return undefined
+  return { uri: `data:${m.mime || 'image/jpeg'};base64,${m.dataB64}`, caption: body.text || undefined }
+}
+
 export default function App() {
   const [ready, setReady] = useState(false)
   const [identity, setIdentity] = useState<IdentityMaterial | null>(null)
@@ -36,6 +74,12 @@ export default function App() {
   const [contacts, setContacts] = useState<Contact[]>([])
   const [messages, setMessages] = useState<StoredMessage[]>([])
   const [plain, setPlain] = useState<Record<string, string>>({})
+  /** 已解密图片附件：dataURI 直接渲染（与 web 同形态的图片气泡） */
+  const [mediaImgs, setMediaImgs] = useState<Record<string, { uri: string; caption?: string }>>({})
+  /** 媒体发送：两步流（选择 → 预览确认） */
+  const [mediaOpen, setMediaOpen] = useState(false)
+  const [mediaFile, setMediaFile] = useState<{ uri: string; name: string; size: number; mime: string } | null>(null)
+  const [mediaCaption, setMediaCaption] = useState('')
   const [activeChat, setActiveChat] = useState<Contact | null>(null)
   const [draft, setDraft] = useState('')
   const [peers, setPeers] = useState<Peer[]>([])
@@ -131,20 +175,22 @@ export default function App() {
 
   const refreshPlain = useCallback(async (ms: StoredMessage[], me: IdentityMaterial, cs: Contact[]) => {
     const map: Record<string, string> = {}
+    const imgs: Record<string, { uri: string; caption?: string }> = {}
     for (const m of ms) {
       try {
         const contact = cs.find((c) => c.did === m.chatDid)
         const peerX = m.direction === 'out' ? contact?.xPub : m.envelope.fromX
         if (!peerX) throw new Error('no peer key')
         const body = await openMessage(m.envelope, me, peerX, contact?.edPub)
-        map[m.id] = body.kind === 'voice' ? '[语音消息]'
-          : body.kind === 'media' ? `[媒体] ${body.media?.name ?? '附件'}`
-            : (body.text ?? '')
+        map[m.id] = plainLabel(body)
+        const img = imageRefOf(body)
+        if (img) imgs[m.id] = img
       } catch {
         map[m.id] = '[无法解密 · 密钥不可用]'
       }
     }
     setPlain(map)
+    setMediaImgs(imgs)
   }, [])
 
   const reload = useCallback(async (me: IdentityMaterial) => {
@@ -192,13 +238,10 @@ export default function App() {
           const stored = toStored(env, 'in', body.media?.cid)
           await putMessage(stored, self.vaultKey)
           setMessages((prev) => [...prev, stored])
-          setPlain((prev) => ({
-            ...prev,
-            [stored.id]: body.kind === 'voice' ? '[语音消息]'
-              : body.kind === 'media' ? `[媒体] ${body.media?.name ?? '附件'}`
-                : (body.text ?? ''),
-          }))
-          notify('收到新消息', `${contactDisplayName(from)}：${body.kind === 'voice' ? '[语音消息]' : body.kind === 'media' ? '[媒体]' : body.text ?? ''}`)
+          setPlain((prev) => ({ ...prev, [stored.id]: plainLabel(body) }))
+          const imgIn = imageRefOf(body)
+          if (imgIn) setMediaImgs((prev) => ({ ...prev, [stored.id]: imgIn }))
+          notify('收到新消息', `${contactDisplayName(from)}：${plainLabel(body)}`)
         } catch {
           notify('无法解密', '收到一条不属于当前身份的消息')
         }
@@ -457,6 +500,63 @@ export default function App() {
       setPlain((prev) => ({ ...prev, [stored.id]: body.text! }))
       setDraft('')
     } catch (e) {
+      notify('发送失败', (e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function clearMediaPick() {
+    setMediaFile(null)
+    setMediaCaption('')
+  }
+
+  async function pickMedia(kind: 'image' | 'video' | 'file') {
+    try {
+      const type = kind === 'image' ? DocumentPicker.types.images : kind === 'video' ? DocumentPicker.types.video : DocumentPicker.types.allFiles
+      const picked = await DocumentPicker.pickSingle({ type: [type] })
+      if (!picked.uri) return
+      let size = picked.size ?? 0
+      if (!size) {
+        try { size = Number((await RNFS.stat(picked.uri)).size) } catch { size = 0 }
+      }
+      if (size > MEDIA_MAX_BYTES) {
+        notify('附件过大', `${fmtBytes(size)}，单个附件上限 ${fmtBytes(MEDIA_MAX_BYTES)}`)
+        return
+      }
+      setMediaFile({ uri: picked.uri, name: picked.name || '附件', size, mime: picked.type || 'application/octet-stream' })
+      setMediaCaption('')
+    } catch (e) {
+      if (!DocumentPicker.isCancel(e as Error)) notify('选择文件失败', (e as Error).message)
+    }
+  }
+
+  async function sendMediaFile() {
+    if (!identity || !activeChat || !mediaFile || busy) return
+    setBusy(true)
+    try {
+      const dataB64 = await RNFS.readFile(mediaFile.uri, 'base64')
+      const body: PlainMessage = {
+        kind: 'media',
+        from: identity.did,
+        to: activeChat.did,
+        media: { name: mediaFile.name, size: mediaFile.size, mime: mediaFile.mime, dataB64 },
+        text: mediaCaption.trim() || undefined,
+        ts: Date.now(),
+      }
+      const env = await sealMessage(body, identity, activeChat.xPub)
+      const stored = toStored(env, 'out')
+      await putMessage(stored, identity.vaultKey)
+      await enqueueOutbox(env, identity.vaultKey) // 先入队再发：对端不在线排队，ACK 后出队
+      transport.current?.sendEnvelope(env)
+      setMessages((prev) => [...prev, stored])
+      setPlain((prev) => ({ ...prev, [stored.id]: plainLabel(body) }))
+      const imgOut = imageRefOf(body)
+      if (imgOut) setMediaImgs((prev) => ({ ...prev, [stored.id]: imgOut }))
+      setMediaOpen(false)
+      clearMediaPick()
+    } catch (e) {
+      // 保留已选附件与说明，可直接重试
       notify('发送失败', (e as Error).message)
     } finally {
       setBusy(false)
@@ -772,16 +872,30 @@ export default function App() {
             contentContainerStyle={styles.chat}
             onContentSizeChange={() => chatScrollRef.current?.scrollToEnd({ animated: true })}
           >
-            {messages.filter((m) => m.chatDid === activeChat.did).map((m) => (
-              <View key={m.id} style={[styles.bubble, m.direction === 'out' ? styles.bubbleOut : styles.bubbleIn]}>
-                <Text style={styles.msgText}>{plain[m.id] ?? '…'}</Text>
-                <Text style={styles.tiny}>{timeOf(m.ts)} · 端到端密文</Text>
-              </View>
-            ))}
+            {messages.filter((m) => m.chatDid === activeChat.did).map((m) => {
+              const img = mediaImgs[m.id]
+              return (
+                <View key={m.id} style={[styles.bubble, m.direction === 'out' ? styles.bubbleOut : styles.bubbleIn]}>
+                  {img ? (
+                    <>
+                      <Image source={{ uri: img.uri }} style={styles.mediaImg} resizeMode="contain" />
+                      {img.caption ? <Text style={styles.msgText}>{img.caption}</Text> : null}
+                    </>
+                  ) : (
+                    <Text style={styles.msgText}>{plain[m.id] ?? '…'}</Text>
+                  )}
+                  <Text style={styles.tiny}>{timeOf(m.ts)} · {kindTagOf(m.envelope.kind)}</Text>
+                </View>
+              )
+            })}
           </ScrollView>
           <View style={styles.composer}>
             <TextInput style={styles.input} value={draft} onChangeText={setDraft} placeholder="输入加密消息…" placeholderTextColor="#9e9587" />
-            <TouchableOpacity style={styles.primarySmall} disabled={busy} onPress={() => void sendText()}><Text style={styles.primaryText}>发送</Text></TouchableOpacity>
+            {draft.trim() ? (
+              <TouchableOpacity style={styles.primarySmall} disabled={busy} onPress={() => void sendText()}><Text style={styles.primaryText}>发送</Text></TouchableOpacity>
+            ) : (
+              <TouchableOpacity style={styles.primarySmall} onPress={() => { clearMediaPick(); setMediaOpen(true) }}><Text style={styles.primaryText}>＋</Text></TouchableOpacity>
+            )}
           </View>
         </>
       ) : (
@@ -1106,6 +1220,57 @@ export default function App() {
         </View>
       </Modal>
 
+      <Modal visible={mediaOpen} transparent animationType="slide" onRequestClose={() => setMediaOpen(false)}>
+        <View style={styles.modalMask}>
+          <View style={[styles.modal, { maxHeight: '90%' }]}>
+            <ScrollView style={{ width: '100%' }} contentContainerStyle={{ alignItems: 'center' }}>
+              {!mediaFile ? (
+                <>
+                  <Text style={styles.h2}>发送媒体消息</Text>
+                  <Text style={[styles.muted, { textAlign: 'center' }]}>附件加密后随消息端到端传输，仅收发双方能解开，不经任何服务器存储；单个附件上限 10MB。</Text>
+                  <View style={styles.attachGrid}>
+                    <TouchableOpacity style={styles.attachTile} onPress={() => void pickMedia('image')}>
+                      <Text style={{ fontSize: 22 }}>🖼️</Text>
+                      <Text style={styles.btnText}>照片</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.attachTile} onPress={() => void pickMedia('video')}>
+                      <Text style={{ fontSize: 22 }}>🎬</Text>
+                      <Text style={styles.btnText}>视频</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.attachTile} onPress={() => void pickMedia('file')}>
+                      <Text style={{ fontSize: 22 }}>📄</Text>
+                      <Text style={styles.btnText}>文件</Text>
+                    </TouchableOpacity>
+                  </View>
+                  <TouchableOpacity style={styles.btn} onPress={() => setMediaOpen(false)}><Text style={styles.btnText}>取消</Text></TouchableOpacity>
+                </>
+              ) : (
+                <>
+                  <Text style={styles.h2}>发送前确认</Text>
+                  {mediaKindOf(mediaFile.mime, mediaFile.name) === 'image' ? (
+                    <Image source={{ uri: mediaFile.uri }} style={styles.mediaPreview} resizeMode="contain" />
+                  ) : (
+                    <View style={styles.attachFileCard}>
+                      <Text style={{ fontSize: 22 }}>📄</Text>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.title} numberOfLines={1}>{mediaFile.name}</Text>
+                        <Text style={styles.muted}>{fmtBytes(mediaFile.size)}</Text>
+                      </View>
+                    </View>
+                  )}
+                  <Text style={[styles.muted, { textAlign: 'center' }]}>{mediaFile.name} · {fmtBytes(mediaFile.size)} · 加密后端到端发送</Text>
+                  <TextInput style={styles.input} value={mediaCaption} onChangeText={setMediaCaption} placeholder="添加说明（可选）…" placeholderTextColor="#9e9587" />
+                  <TouchableOpacity style={styles.primary} disabled={busy} onPress={() => void sendMediaFile()}>
+                    <Text style={styles.primaryText}>{busy ? '发送中…' : '发送'}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={styles.btn} onPress={clearMediaPick}><Text style={styles.btnText}>重新选择</Text></TouchableOpacity>
+                </>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
       <Modal visible={identityOpen} transparent animationType="slide" onRequestClose={() => setIdentityOpen(false)}>
         <View style={styles.modalMask}>
           <View style={styles.modal}>
@@ -1250,4 +1415,10 @@ const styles = StyleSheet.create({
   quickTileText: { color: '#f2ede3', fontWeight: '600', fontSize: 13, marginTop: 4 },
   quickTileDanger: { borderColor: 'rgba(217,122,104,0.4)', backgroundColor: 'rgba(217,122,104,0.12)' },
   quickTileDangerText: { color: '#d97a68', fontWeight: '600', fontSize: 13, marginTop: 4 },
+  /* 媒体消息与发送弹层 */
+  mediaImg: { width: 220, height: 160, borderRadius: 10, marginBottom: 6, backgroundColor: 'rgba(0,0,0,0.25)' },
+  mediaPreview: { width: '100%', height: 200, borderRadius: 12, marginBottom: 8, backgroundColor: 'rgba(0,0,0,0.25)' },
+  attachGrid: { flexDirection: 'row', gap: 10, width: '100%', marginVertical: 12 },
+  attachTile: { flex: 1, borderWidth: 1, borderColor: 'rgba(244,237,225,0.15)', borderRadius: 14, paddingVertical: 18, alignItems: 'center', gap: 6 },
+  attachFileCard: { flexDirection: 'row', alignItems: 'center', gap: 12, width: '100%', backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(244,237,225,0.1)', borderRadius: 14, padding: 14, marginBottom: 8 },
 })
