@@ -235,6 +235,28 @@ label { font-size: 12px; color: var(--muted); display: block; margin: 10px 0 6px
 @keyframes pop { from { transform: scale(.96); opacity: .4; } }
 .sheet h3, .modal h3 { margin: 0 0 12px; font-size: 17px; }
 .grabber { width: 38px; height: 4px; border-radius: 4px; background: rgba(128,128,128,.35); margin: 0 auto 14px; }
+/* 弹层内容过高时内部滚动（名片快捷面板等），vh/dvh 两级兜底 */
+.sheet {
+  max-height: 88vh;
+  max-height: 88dvh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* ——— 名片快捷面板（顶部 ◫）：名片头 + 快捷操作宫格 ——— */
+.profile-mini { display: flex; align-items: center; gap: 12px; margin: 2px 0 12px; }
+.quick-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-top: 4px; text-align: left; }
+.quick-tile {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--field-bg); border: 1px solid var(--line); border-radius: 14px;
+  padding: 13px 12px; color: var(--text); font-size: 13px; font-weight: 600;
+  transition: background .18s, transform .12s, border-color .18s;
+}
+.quick-tile:hover { background: var(--hover); border-color: rgba(201,164,104,.35); }
+.quick-tile:active { transform: scale(.97); }
+.quick-tile .ic { font-size: 18px; line-height: 1; flex: 0 0 auto; }
+.quick-tile.danger { color: var(--danger); }
+.quick-tile.danger:hover { border-color: rgba(217,122,104,.45); background: rgba(217,122,104,.08); }
 
 .chat-head { display: flex; align-items: center; gap: 10px; padding: 10px 0 16px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
 .messages { display: flex; flex-direction: column; gap: 12px; padding-bottom: 12px; }

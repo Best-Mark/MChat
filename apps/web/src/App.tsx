@@ -728,7 +728,7 @@ export default function App() {
     }
   }
 
-  /** 添加联系人弹层里的扫码/粘贴结果：名片回填表单，迁移码引导去迁移 */
+  /** 扫码/粘贴结果：名片回填「添加联系人」表单（从快捷面板扫码也落到同一表单），迁移码引导去迁移 */
   function onAddScanResult(text: string) {
     try {
       const hit = parseScanText(text)
@@ -737,6 +737,7 @@ export default function App() {
         return
       }
       setDidInput(text.trim())
+      setSheet('add')
       setScanOpen(null)
       showToast(`已识别 ${contactDisplayName(hit.contact)}`, 'ok')
     } catch (e) {
@@ -910,7 +911,7 @@ export default function App() {
         <div className="spacer" />
         <span className={`status-dot${peers.length ? ' on' : ''}`} title={`${peers.length} 台设备在线`} />
         <button className="icon-btn" title={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? '☀' : '🌙'}</button>
-        <button className="icon-btn" title="我的二维码" onClick={() => setSheet('qr')}>◫</button>
+        <button className="icon-btn" title="我的名片与快捷操作" onClick={() => setSheet('qr')}>◫</button>
       </header>
 
       {activeChat ? (
@@ -1378,9 +1379,31 @@ export default function App() {
           <div className="sheet" onClick={(e) => e.stopPropagation()} style={{ textAlign: 'center' }}>
             <div className="grabber" />
             <h3>我的公钥名片</h3>
+            <div className="profile-mini" style={{ justifyContent: 'center' }}>
+              <div className="avatar">{profile.avatar ? <img src={profile.avatar} alt="" /> : (profile.nickname || identity.shortDid).slice(0, 1).toUpperCase()}</div>
+              <div style={{ textAlign: 'left' }}>
+                <div className="title-line">{profile.nickname || '未设置昵称'}</div>
+                <div className="sub-line mono ellipsis">{identity.shortDid}</div>
+              </div>
+            </div>
             <div className="qr-wrap"><QRCodeSVG value={identityQrPayload(identity, profile.nickname || identity.shortDid, { nickname: profile.nickname || undefined, avatar: qrAvatarOf(profile.avatarQr, profile.avatar) })} size={208} level="M" /></div>
             <p className="muted small mono" style={{ wordBreak: 'break-all', marginTop: 14 }}>{identity.did}</p>
             <p className="muted small">只包含公钥{profile.nickname ? '、昵称与头像' : ''}，不含助记词或私钥</p>
+            <div className="divider" />
+            <div className="quick-grid">
+              <button className="quick-tile" onClick={() => setScanOpen('add')}>
+                <span className="ic">📷</span>扫一扫添加联系人
+              </button>
+              <button className="quick-tile" onClick={() => setSheet('identity')}>
+                <span className="ic">🔑</span>身份密钥
+              </button>
+              <button className="quick-tile" onClick={() => { setSheet(null); setActiveChat(null); setSubView('transfer'); setXferRole('choose'); setPair(null); setProgress(0) }}>
+                <span className="ic">📲</span>聊天记录迁移
+              </button>
+              <button className="quick-tile danger" onClick={() => setSheet('logout')}>
+                <span className="ic">🚪</span>退出登录
+              </button>
+            </div>
           </div>
         </div>
       )}
