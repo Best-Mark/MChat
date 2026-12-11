@@ -11,7 +11,8 @@ cd "$(dirname "$0")/.."
 OUT="nexuschat-deploy-$(date +%Y%m%d%H%M%S).tgz"
 
 echo "==> 打包源码（仅 git 跟踪文件，排除 release-assets 安装包）"
-# 成员路径都是仓库相对路径（install-bundle.sh 按此校验与展开）
-git ls-files | grep -v '^release-assets/' | tar czf "$OUT" -T -
+# -z/--null 空格与中文文件名安全（git ls-files 默认会给非 ASCII 名加引号）；
+# 成员路径都是仓库相对路径（install-bundle.sh 按此校验与展开）。
+git ls-files -z | grep -zv '^release-assets/' | tar czf "$OUT" --null -T -
 
 echo "==> 完成：$PWD/$OUT（$(du -h "$OUT" | cut -f1)）"
