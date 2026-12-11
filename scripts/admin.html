@@ -73,12 +73,17 @@
   .file-pick.has { border-style: solid; color: var(--text); }
   .muted { color: var(--muted); }
   .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  #deployLog {
+    background: var(--panel2); border: 1px solid var(--line); border-radius: 8px;
+    padding: 10px 12px; max-height: 260px; overflow: auto; white-space: pre-wrap;
+    word-break: break-all; margin: 12px 0 0;
+  }
 </style>
 </head>
 <body>
 <div class="wrap">
   <h1>NexusChat 管理后台</h1>
-  <p class="sub">站点参数与版本发布。所有改动即时对客户端生效；消息网络与本后台无关，中继不落任何消息。</p>
+  <p class="sub">站点参数、版本发布与项目同步更新。所有改动即时对客户端生效；消息网络与本后台无关，中继不落任何消息。</p>
   <div id="toast" class="toast"></div>
 
   <!-- 登录 -->
@@ -157,6 +162,17 @@
       <p class="hint">删除版本会同时删除服务器上的安装包文件，已下载的用户不受影响。</p>
     </div>
 
+    <div class="card">
+      <h2>项目同步更新</h2>
+      <p class="hint" style="margin:0 0 12px">在服务器上执行部署流水线：拉取 GitHub 更新 → 安装依赖 → 构建 H5 → 发布到站点并重启 relay。无更新时自动跳过。</p>
+      <div class="actions" style="margin-top:0">
+        <button class="primary" id="deploySync">同步更新</button>
+        <button id="deployRebuild">强制重建</button>
+      </div>
+      <p class="hint" id="deployStatus">上次结果：尚未执行</p>
+      <pre id="deployLog" class="mono" style="display:none"></pre>
+    </div>
+
     <div class="actions">
       <button id="logoutBtn">退出后台</button>
     </div>
@@ -217,6 +233,7 @@
     $('loginCard').style.display = 'none'
     $('workspace').style.display = ''
     refresh()
+    pollDeploy()
   }
 
   $('loginBtn').addEventListener('click', function () {
@@ -410,6 +427,67 @@
       })(updates[i])
     }
   }
+
+  // ---------- 项目同步更新 ----------
+  var deployTimer = null
+  var deployWasRunning = false
+
+  function renderDeploy(data) {
+    var running = !!data.running
+    $('deploySync').disabled = running
+    $('deployRebuild').disabled = running
+    var st = data.status || { state: 'idle' }
+    var text
+    if (st.state === 'running') {
+      text = '执行中…（' + (st.action === 'rebuild' ? '强制重建' : '同步更新') + '，开始于 ' + fmtTime(st.startedAt) + '）'
+    } else if (st.state === 'success') {
+      text = '上次结果：成功（' + fmtTime(st.finishedAt) + '）'
+    } else if (st.state === 'failed') {
+      text = '上次结果：失败' + (st.exitCode != null ? '，退出码 ' + st.exitCode : '') + '（' + fmtTime(st.finishedAt) + '）'
+    } else {
+      text = '上次结果：尚未执行'
+    }
+    $('deployStatus').textContent = text
+    var log = data.log || ''
+    if (log) {
+      $('deployLog').style.display = ''
+      $('deployLog').textContent = log
+      $('deployLog').scrollTop = $('deployLog').scrollHeight
+    }
+  }
+
+  function pollDeploy() {
+    if (deployTimer) { clearTimeout(deployTimer); deployTimer = null }
+    api('GET', '/deploy').then(function (data) {
+      renderDeploy(data)
+      if (data.running) {
+        deployWasRunning = true
+        deployTimer = setTimeout(pollDeploy, 2000)
+      } else {
+        if (deployWasRunning) {
+          deployWasRunning = false
+          toast(data.status && data.status.state === 'success' ? '部署完成' : '部署结束，请查看日志', data.status && data.status.state === 'success' ? 'ok' : 'err')
+          refresh()
+        }
+        deployTimer = null
+      }
+    }).catch(function () {
+      // 部署末尾会重启 relay，短暂失联属正常，静默重试
+      deployTimer = setTimeout(pollDeploy, 3000)
+    })
+  }
+
+  function startDeploy(action) {
+    if (!confirm(action === 'rebuild' ? '强制重新安装依赖并构建发布？' : '同步更新：拉取 GitHub 更新并构建发布？')) return
+    api('POST', '/deploy', { action: action }).then(function () {
+      toast('已开始执行，日志见下方', 'ok')
+      deployWasRunning = true
+      $('deployLog').style.display = ''
+      pollDeploy()
+    }).catch(function (e) { toast(e.message, 'err') })
+  }
+  $('deploySync').addEventListener('click', function () { startDeploy('sync') })
+  $('deployRebuild').addEventListener('click', function () { startDeploy('rebuild') })
 
   // ---------- 刷新 ----------
   function refresh() {

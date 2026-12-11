@@ -3,6 +3,7 @@ import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { spawn } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 /**
@@ -19,9 +20,13 @@ import { fileURLToPath } from 'node:url'
  *   POST   /relay/admin/api/upload              上传 APK（需鉴权，原始流，管理页 XHR 显示上传进度条）
  *   POST   /relay/admin/api/updates/:id/promote 把某次发版设为当前版本（需鉴权）
  *   DELETE /relay/admin/api/updates/:id         删除发版记录与安装包（需鉴权）
+ *   GET    /relay/admin/api/deploy              部署状态 + 日志尾部（需鉴权）
+ *   POST   /relay/admin/api/deploy              触发部署：{action:'sync'|'rebuild'}（需鉴权）
  *
  * 数据落 .data/（点目录已被 nginx 屏蔽），安装包落站点 downloads/（nginx 已放行 /downloads/）。
  * 鉴权：进程环境变量 ADMIN_TOKEN（不设置则管理接口整体 503，公开配置不受影响）。
+ * 部署：只执行固定脚本白名单（scripts/sync-site.sh、scripts/deploy-site.sh），
+ * 不接受任何命令字符串——令牌泄露也不等于任意命令执行。
  */
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const SITE_ROOT = path.resolve(process.env.SITE_ROOT || path.join(__dirname, '..'))
@@ -157,6 +162,91 @@ function authed(req) {
   return ADMIN_TOKEN.length >= 8 && checkSession(h.replace(/^Bearer\s+/i, ''))
 }
 
+// ---------- 部署：固定脚本白名单（同步更新 / 强制重建） ----------
+// 部署进程独立于 relay（detached）：deploy-site.sh 末尾会 pm2 restart 本进程，
+// 进度与结果以 .data/deploy-* 文件为准，relay 重启后照样可查（自愈）。
+const DEPLOY_SCRIPTS = {
+  sync: 'sync-site.sh', // 拉取 GitHub 更新，有更新才构建发布，无更新立即跳过
+  rebuild: 'deploy-site.sh', // 跳过更新检查，强制安装依赖并构建发布
+}
+const DEPLOY_LOG = path.join(DATA_DIR, 'deploy.log')
+const DEPLOY_STATUS = path.join(DATA_DIR, 'deploy-status.json')
+const DEPLOY_LOG_TAIL = 64 * 1024
+
+function readTail(file, max) {
+  try {
+    const st = fs.statSync(file)
+    const len = Math.min(st.size, max)
+    if (len <= 0) return ''
+    const fd = fs.openSync(file, 'r')
+    try {
+      const buf = Buffer.alloc(len)
+      fs.readSync(fd, buf, 0, len, st.size - len)
+      return buf.toString('utf8')
+    } finally {
+      fs.closeSync(fd)
+    }
+  } catch {
+    return ''
+  }
+}
+
+function deployState() {
+  const st = readJson(DEPLOY_STATUS, null)
+  if (!st || typeof st !== 'object' || !st.state) return { state: 'idle' }
+  if (st.state !== 'running') return st
+  // 自愈一：包装层退出时把 __EXIT__=码 追加进日志（进程独立于 relay，pm2 重启不丢结果）
+  const m = /__EXIT__=(\d+)/.exec(readTail(DEPLOY_LOG, 4096))
+  if (m) {
+    const done = { ...st, state: Number(m[1]) === 0 ? 'success' : 'failed', exitCode: Number(m[1]), finishedAt: Date.now() }
+    writeJson(DEPLOY_STATUS, done)
+    return done
+  }
+  // 自愈二：进程没了也没有退出标记 = 意外中断
+  let alive = true
+  if (!st.pid) alive = false
+  else {
+    try { process.kill(st.pid, 0) } catch { alive = false }
+  }
+  if (!alive) {
+    const done = { ...st, state: 'failed', exitCode: -1, finishedAt: Date.now(), error: '部署进程意外中断' }
+    writeJson(DEPLOY_STATUS, done)
+    return done
+  }
+  return st
+}
+
+function deployView() {
+  const status = deployState()
+  return { running: status.state === 'running', status, log: readTail(DEPLOY_LOG, DEPLOY_LOG_TAIL) }
+}
+
+function startDeploy(action) {
+  const rel = DEPLOY_SCRIPTS[action]
+  if (!rel) throw new Error('未知操作')
+  if (deployState().state === 'running') return false
+  // Windows 下 spawn 传裸 fd 作 stdio 不可靠（子进程直接退 1 且无输出），
+  // 改由包装层自己 `>>` 追加日志：输出经子进程句柄落盘，relay 被 pm2 重启也不丢。
+  const scriptAbs = path.join(__dirname, rel).replace(/\\/g, '/')
+  const logPath = DEPLOY_LOG.replace(/\\/g, '/')
+  fs.mkdirSync(DATA_DIR, { recursive: true })
+  fs.writeFileSync(DEPLOY_LOG, `[${new Date().toISOString()}] 开始${action === 'rebuild' ? '强制重建' : '同步更新'}（${rel}）\n`)
+  // 固定命令白名单：脚本/日志路径进位置参数 $1/$2，不拼接任何用户输入。
+  // 包装层结束时把 bash 的退出码写进日志（printf 的 $? 取自 bash 的退出码）。
+  const child = spawn('bash', ['-c', '{ bash "$1" 2>&1; printf "\\n__EXIT__=%s\\n" "$?"; } >> "$2"', 'nexus-deploy', scriptAbs, logPath], {
+    cwd: path.join(__dirname, '..'),
+    detached: true, // 独立进程组：脚本末尾 pm2 restart relay 也不中断部署
+    stdio: ['ignore', 'ignore', 'ignore'],
+    env: { ...process.env, SITE_ROOT },
+  })
+  child.on('error', (err) => {
+    try { fs.appendFileSync(DEPLOY_LOG, `\n✗ 启动失败：${err.message}\n__EXIT__=127\n`) } catch { /* 忽略 */ }
+  })
+  child.unref()
+  writeJson(DEPLOY_STATUS, { state: 'running', action, pid: child.pid || 0, startedAt: Date.now(), finishedAt: 0, exitCode: null })
+  return true
+}
+
 const publicView = (config) => ({
   announcement: config.announcement,
   params: config.params,
@@ -193,6 +283,20 @@ async function handleApi(req, res, url) {
   }
 
   if (!authed(req)) { send(res, 401, { error: '请先登录' }); return }
+
+  if (p === '/relay/admin/api/deploy' && req.method === 'GET') {
+    send(res, 200, deployView())
+    return
+  }
+
+  if (p === '/relay/admin/api/deploy' && req.method === 'POST') {
+    const body = await readJsonBody(req)
+    const action = String(body.action || '')
+    if (!DEPLOY_SCRIPTS[action]) { send(res, 400, { error: '未知操作（仅支持 sync / rebuild）' }); return }
+    if (!startDeploy(action)) { send(res, 409, { error: '已有部署任务在执行中，请等待完成' }); return }
+    send(res, 200, { ok: true, started: true })
+    return
+  }
 
   if (p === '/relay/admin/api/config' && req.method === 'GET') {
     send(res, 200, { config: loadConfig(), updates: loadUpdates() })
