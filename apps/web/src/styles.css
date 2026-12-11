@@ -61,7 +61,9 @@ a { color: var(--accent); }
 
 .app-shell {
   width: min(100%, 520px);
-  min-height: 100dvh;
+  /* 定高视口：html/body 锁了整页滚动，长内容由内部 .content 滚 */
+  height: 100vh;
+  height: 100dvh;
   margin: 0 auto;
   background: linear-gradient(180deg, rgba(255,255,255,.02), transparent 240px);
   box-shadow: 0 0 80px rgba(0,0,0,.32);
@@ -97,7 +99,7 @@ a { color: var(--accent); }
 .icon-btn:hover { background: var(--panel-strong); }
 .status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 10px var(--accent); }
 
-.content { flex: 1; padding: 18px; padding-bottom: 96px; overflow-y: auto; }
+.content { flex: 1; min-height: 0; padding: 18px; padding-bottom: 96px; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
 .tabbar {
   position: fixed; bottom: 0; z-index: 30;
   width: min(100%, 520px);
@@ -267,7 +269,7 @@ label { font-size: 12px; color: var(--muted); display: block; margin: 10px 0 6px
 .segmented button { flex: 1; border: 0; background: transparent; color: var(--muted); padding: 9px; border-radius: 10px; font-size: 13px; }
 .segmented button.active { background: var(--panel-strong); color: var(--text); }
 @media (min-width: 600px) {
-  .app-shell { margin: 22px auto; min-height: calc(100dvh - 44px); border-radius: 26px; overflow: hidden; }
+  .app-shell { margin: 22px auto; height: calc(100vh - 44px); height: calc(100dvh - 44px); border-radius: 26px; overflow: hidden; }
   .tabbar { bottom: 22px; border-radius: 0 0 26px 26px; }
 }
 
@@ -331,7 +333,12 @@ label { font-size: 12px; color: var(--muted); display: block; margin: 10px 0 6px
 
 /* ——— 项目主页 ——— */
 .landing-page {
-  min-height: 100dvh;
+  /* 落地页独立滚动容器：整页滚动已锁，长页在此内部滚到底 */
+  height: 100vh;
+  height: 100dvh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
   background:
     radial-gradient(900px 600px at 12% -5%, rgba(201, 164, 104, 0.09), transparent 60%),
     radial-gradient(800px 600px at 110% 10%, rgba(140, 111, 74, 0.07), transparent 60%),
