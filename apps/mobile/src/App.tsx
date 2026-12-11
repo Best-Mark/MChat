@@ -1054,11 +1054,42 @@ export default function App() {
 
       <Modal visible={qrOpen} transparent animationType="slide" onRequestClose={() => setQrOpen(false)}>
         <View style={styles.modalMask}>
-          <View style={styles.modal}>
-            <Text style={styles.h2}>我的公钥名片</Text>
-            <QrView value={identityQrPayload(identity, profile.nickname || identity.shortDid, { nickname: profile.nickname || undefined, avatar: qrAvatarOf(profile.avatarQr, profile.avatar) })} size={200} />
-            <Text style={styles.mono}>{identity.did}</Text>
-            <TouchableOpacity style={styles.btn} onPress={() => setQrOpen(false)}><Text style={styles.btnText}>关闭</Text></TouchableOpacity>
+          <View style={[styles.modal, { maxHeight: '90%' }]}>
+            <ScrollView style={{ width: '100%' }} contentContainerStyle={{ alignItems: 'center' }}>
+              <Text style={styles.h2}>我的公钥名片</Text>
+              <View style={styles.rowCenter}>
+                <View style={styles.avatarSm}>
+                  {profile.avatar ? <Image source={{ uri: profile.avatar }} style={styles.avatarImg} /> : <Text style={styles.avatarText}>{(profile.nickname || identity.shortDid).slice(0, 1).toUpperCase()}</Text>}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.profileName}>{profile.nickname || '未设置昵称'}</Text>
+                  <Text style={[styles.mono, { marginVertical: 0 }]} numberOfLines={1}>{identity.shortDid}</Text>
+                </View>
+              </View>
+              <QrView value={identityQrPayload(identity, profile.nickname || identity.shortDid, { nickname: profile.nickname || undefined, avatar: qrAvatarOf(profile.avatarQr, profile.avatar) })} size={200} />
+              <Text style={[styles.mono, { textAlign: 'center' }]}>{identity.did}</Text>
+              <Text style={[styles.muted, { textAlign: 'center' }]}>只包含公钥{profile.nickname ? '、昵称与头像' : ''}，不含助记词或私钥</Text>
+              <View style={{ height: 1, backgroundColor: 'rgba(244,237,225,0.1)', width: '100%', marginVertical: 14 }} />
+              <View style={styles.quickGrid}>
+                <TouchableOpacity style={styles.quickTile} onPress={() => { setQrOpen(false); setAddOpen(true) }}>
+                  <Text style={{ fontSize: 20 }}>👤</Text>
+                  <Text style={styles.quickTileText}>添加联系人</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.quickTile} onPress={() => { setQrOpen(false); setIdentityOpen(true) }}>
+                  <Text style={{ fontSize: 20 }}>🔑</Text>
+                  <Text style={styles.quickTileText}>身份密钥</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.quickTile} onPress={() => { setQrOpen(false); setActiveChat(null); setXferRole('choose'); setPair(null); setProgress(0); setScreen('transfer') }}>
+                  <Text style={{ fontSize: 20 }}>📲</Text>
+                  <Text style={styles.quickTileText}>聊天记录迁移</Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={[styles.quickTile, styles.quickTileDanger]} onPress={logout}>
+                  <Text style={{ fontSize: 20 }}>🚪</Text>
+                  <Text style={styles.quickTileDangerText}>退出登录</Text>
+                </TouchableOpacity>
+              </View>
+              <TouchableOpacity style={styles.btn} onPress={() => setQrOpen(false)}><Text style={styles.btnText}>关闭</Text></TouchableOpacity>
+            </ScrollView>
           </View>
         </View>
       </Modal>
@@ -1213,4 +1244,10 @@ const styles = StyleSheet.create({
   avatarImg: { width: '100%', height: '100%' },
   avatarText: { color: '#2c2114', fontWeight: '700', fontSize: 18 },
   profileName: { color: '#f2ede3', fontWeight: '700', fontSize: 17, marginBottom: 2 },
+  /* 公钥名片快捷面板 */
+  quickGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', width: '100%', marginTop: 4 },
+  quickTile: { width: '48%', borderWidth: 1, borderColor: 'rgba(244,237,225,0.15)', borderRadius: 12, paddingVertical: 14, alignItems: 'center', marginBottom: 10 },
+  quickTileText: { color: '#f2ede3', fontWeight: '600', fontSize: 13, marginTop: 4 },
+  quickTileDanger: { borderColor: 'rgba(217,122,104,0.4)', backgroundColor: 'rgba(217,122,104,0.12)' },
+  quickTileDangerText: { color: '#d97a68', fontWeight: '600', fontSize: 13, marginTop: 4 },
 })
