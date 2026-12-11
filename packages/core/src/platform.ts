@@ -60,13 +60,22 @@ const webCrypto: PlatformCrypto = {
       globalThis.crypto.subtle.importKey(format, key as BufferSource, algorithm, extractable, usages as KeyUsage[]),
     encrypt: (algorithm, key, data) =>
       globalThis.crypto.subtle.encrypt(
-        { name: algorithm.name, iv: algorithm.iv as BufferSource, additionalData: algorithm.additionalData as BufferSource | undefined },
+        // additionalData 必须整键省略：显式传 undefined 会被 Chromium 判为非法 BufferSource
+        {
+          name: algorithm.name,
+          iv: algorithm.iv as BufferSource,
+          ...(algorithm.additionalData !== undefined ? { additionalData: algorithm.additionalData as BufferSource } : {}),
+        },
         key as CryptoKey,
         data as BufferSource,
       ),
     decrypt: (algorithm, key, data) =>
       globalThis.crypto.subtle.decrypt(
-        { name: algorithm.name, iv: algorithm.iv as BufferSource, additionalData: algorithm.additionalData as BufferSource | undefined },
+        {
+          name: algorithm.name,
+          iv: algorithm.iv as BufferSource,
+          ...(algorithm.additionalData !== undefined ? { additionalData: algorithm.additionalData as BufferSource } : {}),
+        },
         key as CryptoKey,
         data as BufferSource,
       ),
@@ -83,7 +92,7 @@ export function setCryptoProvider(provider: PlatformCrypto) {
 export function getCryptoProvider(): PlatformCrypto {
   if (cryptoProvider) return cryptoProvider
   if (typeof globalThis.crypto?.subtle !== 'undefined' && typeof globalThis.btoa === 'function') return webCrypto
-  throw new Error('未配置加密平台适配器，请先调用 setCryptoProvider')
+  throw new Error('当前环境不支持加密（WebCrypto 不可用）：请通过 HTTPS 使用较新浏览器打开')
 }
 
 export function setSecureStore(store: KeyValueStore) {

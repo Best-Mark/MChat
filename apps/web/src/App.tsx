@@ -784,13 +784,11 @@ export default function App() {
       <div className="app-shell">
         <Onboarding
           onBack={() => setEntered(false)}
-          onReady={(id, lock) => {
-            void (async () => {
-              await persistIdentity(id)
-              // 建号即锁：封装种子后 SEED_KEY 移除，下次启动必须解锁
-              await setLocalLock(lock.password, false)
-              await bootstrap(id)
-            })()
+          onReady={async (id, lock) => {
+            await persistIdentity(id)
+            // 建号即锁：封装种子后 SEED_KEY 移除，下次启动必须解锁
+            await setLocalLock(lock.password, false)
+            await bootstrap(id)
           }}
         />
       </div>

@@ -5,7 +5,7 @@ import { createIdentity, identityFromMnemonic, type IdentityMaterial } from '@ne
 type Step = 'welcome' | 'create' | 'import' | 'lock'
 
 export function Onboarding({ onReady, onBack }: {
-  onReady: (identity: IdentityMaterial, lock: { password: string }) => void
+  onReady: (identity: IdentityMaterial, lock: { password: string }) => void | Promise<void>
   onBack?: () => void
 }) {
   const [step, setStep] = useState<Step>('welcome')
@@ -13,6 +13,7 @@ export function Onboarding({ onReady, onBack }: {
   const [importText, setImportText] = useState('')
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
   const [lockPw1, setLockPw1] = useState('')
   const [lockPw2, setLockPw2] = useState('')
   const pending = useRef<IdentityMaterial | null>(null)
@@ -36,14 +37,23 @@ export function Onboarding({ onReady, onBack }: {
     }
   }
 
-  const submitLock = () => {
+  const submitLock = async () => {
     const identity = pending.current
-    if (!identity) return
+    if (!identity || busy) return
     const strengthError = passwordStrengthError(lockPw1)
     if (strengthError) { setError(strengthError); return }
     if (lockPw1 !== lockPw2) { setError('两次输入的密码不一致'); return }
     setError('')
-    onReady(identity, { password: lockPw1 })
+    setBusy(true)
+    try {
+      // 先让「正在设置」状态完成绘制，再进入会短暂占用主线程的 PBKDF2 密钥派生
+      await new Promise((resolve) => { setTimeout(resolve, 30) })
+      await onReady(identity, { password: lockPw1 })
+    } catch (e) {
+      setError((e as Error).message || '设置失败，请重试')
+    } finally {
+      setBusy(false)
+    }
   }
 
   if (step === 'welcome') {
@@ -126,7 +136,9 @@ export function Onboarding({ onReady, onBack }: {
           <input className="field" type="password" value={lockPw2} onChange={(e) => setLockPw2(e.target.value)} placeholder="再输入一次" autoComplete="new-password" />
           {error && <p className="small" style={{ color: 'var(--danger)', marginTop: 10 }}>{error}</p>}
         </div>
-        <button className="btn primary" onClick={submitLock}>设置并进入 NexusChat</button>
+        <button className="btn primary" disabled={busy} onClick={() => void submitLock()}>
+          {busy ? '正在设置，请稍候…' : '设置并进入 NexusChat'}
+        </button>
         <p className="muted small" style={{ lineHeight: 1.7, marginTop: 16 }}>
           忘记本地密码时，可用助记词重新导入身份；本地密码可在「我的 → 本地密码锁」中修改。
         </p>

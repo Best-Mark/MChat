@@ -78,16 +78,21 @@ async function importAesKey(raw: Uint8Array): Promise<unknown> {
   return getCryptoProvider().subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt'])
 }
 
+/** additionalData 必须整键省略：显式传 undefined 会被 Chromium 判为非法 BufferSource 而抛 TypeError */
+function gcmParams(iv: Uint8Array, aad?: Uint8Array): { name: string; iv: Uint8Array; additionalData?: Uint8Array } {
+  const params: { name: string; iv: Uint8Array; additionalData?: Uint8Array } = { name: 'AES-GCM', iv }
+  if (aad !== undefined) params.additionalData = aad
+  return params
+}
+
 export async function aesEncrypt(key: Uint8Array, data: Uint8Array, aad?: Uint8Array, fixedIv?: Uint8Array) {
   const iv = fixedIv ?? randomBytes(12)
-  const params = { name: 'AES-GCM', iv, additionalData: aad }
-  const ct = await getCryptoProvider().subtle.encrypt(params, await importAesKey(key), data)
+  const ct = await getCryptoProvider().subtle.encrypt(gcmParams(iv, aad), await importAesKey(key), data)
   return { iv, ciphertext: new Uint8Array(ct) }
 }
 
 export async function aesDecrypt(key: Uint8Array, iv: Uint8Array, ct: Uint8Array, aad?: Uint8Array) {
-  const params = { name: 'AES-GCM', iv, additionalData: aad }
-  return new Uint8Array(await getCryptoProvider().subtle.decrypt(params, await importAesKey(key), ct))
+  return new Uint8Array(await getCryptoProvider().subtle.decrypt(gcmParams(iv, aad), await importAesKey(key), ct))
 }
 
 /** 备份头规范化序列化：签名与 GCM AAD 必须逐字节一致 */
