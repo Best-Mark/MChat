@@ -39,6 +39,15 @@ mkdir -p "${SITE_ROOT}"
 rm -rf "${SITE_ROOT}/assets"
 cp -R apps/web/dist/. "${SITE_ROOT}/"
 
+# 发布产物权限归一（自愈）：root 部署时 umask/属主不一致会让 nginx 403——
+# 站点目录 755、产物属主 www、目录 755、文件 644。
+chmod 755 "${SITE_ROOT}" 2>/dev/null || true
+if [ "$(id -u)" = "0" ] && id www >/dev/null 2>&1; then
+  chown -R www:www "${SITE_ROOT}/index.html" "${SITE_ROOT}/assets" "${SITE_ROOT}/downloads" 2>/dev/null || true
+fi
+chmod 644 "${SITE_ROOT}/index.html" 2>/dev/null || true
+chmod -R u=rwX,go=rX "${SITE_ROOT}/assets" "${SITE_ROOT}/downloads" 2>/dev/null || true
+
 # 发布安装包：仓库 release-assets/*.apk → 站点 downloads/（nginx 已放行 /downloads/，落地页下载按钮指向它）
 if compgen -G "release-assets/*.apk" > /dev/null; then
   mkdir -p "${SITE_ROOT}/downloads"

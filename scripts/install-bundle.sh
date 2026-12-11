@@ -35,7 +35,10 @@ tar xzf "$BUNDLE_NAME" -C "$TMP" || { echo "✗ 部署包展开失败"; exit 1; 
 [ -f "$TMP/scripts/deploy-site.sh" ] || { echo "✗ 部署包内容不完整（缺 scripts/deploy-site.sh）"; exit 1; }
 
 echo "==> 覆盖源码（node_modules/.env/.data 等未打包内容不受影响）"
-cp -a "$TMP/." "$REPO_ROOT/"
+# 不用 cp -a：--preserve=all 会把 mktemp 目录的 700 权限与打包端属主带到站点目录，
+# 曾导致 nginx 无法进入站点根（403：仅静态路径挂、/relay 反代正常）。
+cp -R "$TMP/." "$REPO_ROOT/"
+chmod 755 "$REPO_ROOT" 2>/dev/null || true
 
 echo "==> 构建并发布"
 cd "$REPO_ROOT"
