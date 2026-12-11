@@ -43,6 +43,8 @@ if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] \
 fi
 
 echo "==> 同步仓库并部署"
+# npm install 的 lockfile 漂移先还原，保证 ff 合并不被部署机的本地改动挡住（自愈）。
+git checkout -- package-lock.json 2>/dev/null || true
 # fetch 已完成，ff 合并本地推进即可，不再走网络（pull 会二次 fetch，没必要）。
 git merge -q --ff-only origin/main
 bash scripts/deploy-site.sh

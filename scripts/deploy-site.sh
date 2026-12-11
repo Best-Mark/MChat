@@ -30,6 +30,10 @@ fi
 echo "==> 构建 H5（core 类型检查 + vite build）"
 npm run build
 
+# npm install 会按本机 npm 版本改写 package-lock.json，部署机不该改仓库文件——
+# 装完立即还原，否则下次 sync 的 ff 合并会被「本地改动」挡住（自愈）。
+command git -c safe.directory="$PWD" checkout -- package-lock.json 2>/dev/null || true
+
 echo "==> 发布到 ${SITE_ROOT}"
 mkdir -p "${SITE_ROOT}"
 rm -rf "${SITE_ROOT}/assets"
