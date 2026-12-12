@@ -1005,9 +1005,10 @@ export default function App() {
     )
   }
 
+  // 顶栏跟随场景切换（主流聊天应用同款）：会话=对方身份，子页=功能标题，三个主页面各是各的标题与动作
+  const pageTitle = tab === 'chats' ? '会话' : tab === 'contacts' ? '联系人' : '我的'
   return (
     <div className="app-shell">
-      {/* 顶栏跟随场景切换（主流聊天应用同款）：会话内=对方身份，其余=应用入口 */}
       <header className={`topbar${activeChat ? ' topbar-chat' : ''}`}>
         {activeChat ? (
           <>
@@ -1018,16 +1019,38 @@ export default function App() {
               <div className="sub-line mono ellipsis">{shortDid(activeChat.did)}</div>
             </div>
           </>
+        ) : subView === 'backup' ? (
+          <>
+            <button className="icon-btn" title="返回" onClick={() => setSubView('transfer')}>‹</button>
+            <div className="grow">
+              <div className="title-line">备份文件</div>
+              <div className="sub-line">聊天记录迁移 · 文件方式</div>
+            </div>
+          </>
+        ) : subView === 'transfer' ? (
+          <>
+            <button className="icon-btn" title="返回" onClick={() => { setSubView(null); setPair(null); setXferRole('choose') }}>‹</button>
+            <div className="grow">
+              <div className="title-line">聊天记录迁移</div>
+              <div className="sub-line">{xferRole === 'choose' ? '先选择这台设备的角色' : xferRole === 'recv' ? '新设备 · 接收聊天记录' : '旧设备 · 发送聊天记录'}</div>
+            </div>
+            {xferRole !== 'choose' && (
+              <button className="btn slim" onClick={() => { setXferRole('choose'); setPair(null) }}>换角色</button>
+            )}
+          </>
         ) : (
           <>
-            <div className="logo-mark">N</div>
-            <div className="brand">NexusChat<small>{identity.shortDid}</small></div>
+            <div className="brand">{pageTitle}</div>
             <div className="spacer" />
           </>
         )}
         <span className={`status-dot${peers.length ? ' on' : ''}`} title={`${peers.length} 台设备在线`} />
-        <button className="icon-btn" title={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? '☀' : '🌙'}</button>
-        <button className="icon-btn" title="我的名片与快捷操作" onClick={() => setSheet('qr')}>◫</button>
+        {!activeChat && !subView && tab === 'chats' && (
+          <button className="icon-btn" title="我的名片与快捷操作" onClick={() => setSheet('qr')}>◫</button>
+        )}
+        {!activeChat && !subView && tab === 'contacts' && (
+          <button className="icon-btn" title="添加联系人" onClick={() => setSheet('add')}>＋</button>
+        )}
       </header>
 
       {activeChat ? (
@@ -1135,13 +1158,6 @@ export default function App() {
         </div>
       ) : subView === 'backup' ? (
         <div className="content">
-          <div className="chat-head">
-            <button className="icon-btn" onClick={() => setSubView('transfer')}>‹</button>
-            <div className="grow">
-              <div className="title-line">备份文件</div>
-              <div className="sub-line">聊天记录迁移 · 文件方式</div>
-            </div>
-          </div>
           <div className="card">
             <div className="stat-grid">
               <div className="stat"><b>{messages.length}</b><span>条密文消息</span></div>
@@ -1165,16 +1181,6 @@ export default function App() {
         </div>
       ) : subView === 'transfer' ? (
         <div className="content">
-          <div className="chat-head">
-            <button className="icon-btn" onClick={() => { setSubView(null); setPair(null); setXferRole('choose') }}>‹</button>
-            <div className="grow">
-              <div className="title-line">聊天记录迁移</div>
-              <div className="sub-line">{xferRole === 'choose' ? '先选择这台设备的角色' : xferRole === 'recv' ? '新设备 · 接收聊天记录' : '旧设备 · 发送聊天记录'}</div>
-            </div>
-            {xferRole !== 'choose' && (
-              <button className="btn slim" onClick={() => { setXferRole('choose'); setPair(null) }}>换角色</button>
-            )}
-          </div>
           {xferRole === 'choose' && (
             <>
               <div className="section-title">这台设备是——</div>
@@ -1341,6 +1347,15 @@ export default function App() {
               <p className="muted small" style={{ lineHeight: 1.7, margin: '-4px 4px 18px' }}>
                 头像与昵称只保存在本机，添加联系人时随公钥二维码点对点交换，不经任何服务器。
               </p>
+              <div className="section-title">外观</div>
+              <button className="list-item" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
+                <div className="grow">
+                  <div className="title-line">深色模式</div>
+                  <div className="sub-line">{theme === 'dark' ? '已开启 · 点击切换浅色' : '已关闭 · 点击切换深色'}</div>
+                </div>
+                <span className="muted">{theme === 'dark' ? '☀ 切浅色' : '🌙 切深色'}</span>
+              </button>
+
               <div className="section-title">身份</div>
               <button className="list-item" onClick={() => setSheet('identity')}>
                 <div className="grow">

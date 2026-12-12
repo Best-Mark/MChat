@@ -900,8 +900,10 @@ export default function App() {
       ) : (
         <>
           <View style={styles.header}>
-            <Text style={styles.brand}>NexusChat</Text>
-            <Text style={styles.muted}>{identity.shortDid}</Text>
+            <Text style={styles.brand}>
+              {screen === 'chats' ? '会话' : screen === 'contacts' ? '联系人' : screen === 'backup' ? '备份文件' : screen === 'transfer' ? '聊天记录迁移' : '我的'}
+            </Text>
+            <View style={{ flex: 1 }} />
             <TouchableOpacity onPress={() => setQrOpen(true)}><Text style={styles.link}>我的二维码</Text></TouchableOpacity>
           </View>
         <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
