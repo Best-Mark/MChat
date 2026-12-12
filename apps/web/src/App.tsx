@@ -21,6 +21,7 @@ import {
   loadPersistedIdentity,
   parseTransferQr,
   persistIdentity,
+  shortDid,
   transferQrPayload,
   type IdentityMaterial,
   type TransferPairing,
@@ -1006,10 +1007,24 @@ export default function App() {
 
   return (
     <div className="app-shell">
-      <header className="topbar">
-        <div className="logo-mark">N</div>
-        <div className="brand">NexusChat<small>{identity.shortDid}</small></div>
-        <div className="spacer" />
+      {/* 顶栏跟随场景切换（主流聊天应用同款）：会话内=对方身份，其余=应用入口 */}
+      <header className={`topbar${activeChat ? ' topbar-chat' : ''}`}>
+        {activeChat ? (
+          <>
+            <button className="icon-btn" title="返回会话" onClick={() => setActiveChat(null)}>‹</button>
+            <div className="avatar sm">{activeChat.avatar ? <img src={activeChat.avatar} alt="" /> : contactDisplayName(activeChat).slice(0, 1).toUpperCase()}</div>
+            <div className="grow">
+              <div className="title-line ellipsis">{contactDisplayName(activeChat)}</div>
+              <div className="sub-line mono ellipsis">{shortDid(activeChat.did)}</div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="logo-mark">N</div>
+            <div className="brand">NexusChat<small>{identity.shortDid}</small></div>
+            <div className="spacer" />
+          </>
+        )}
         <span className={`status-dot${peers.length ? ' on' : ''}`} title={`${peers.length} 台设备在线`} />
         <button className="icon-btn" title={theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? '☀' : '🌙'}</button>
         <button className="icon-btn" title="我的名片与快捷操作" onClick={() => setSheet('qr')}>◫</button>
@@ -1017,14 +1032,6 @@ export default function App() {
 
       {activeChat ? (
         <div className="content" ref={chatScroll}>
-          <div className="chat-head">
-            <button className="icon-btn" onClick={() => setActiveChat(null)}>‹</button>
-            <div className="avatar sm">{activeChat.avatar ? <img src={activeChat.avatar} alt="" /> : contactDisplayName(activeChat).slice(0, 1).toUpperCase()}</div>
-            <div className="grow">
-              <div className="title-line">{contactDisplayName(activeChat)}</div>
-              <div className="sub-line mono ellipsis">{activeChat.did}</div>
-            </div>
-          </div>
           <div className="messages">
             {messages.filter((m) => m.chatDid === activeChat.did).map((m, idx, arr) => {
               const day = dayLabel(m.ts)

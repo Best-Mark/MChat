@@ -13,7 +13,7 @@ import {
   createIdentity, emptyProfile, enqueueOutbox, fromB64, getDeviceAddr, getLockStatus, identityFingerprint, identityFromMnemonic, identityQrPayload,
   importBackup, listContacts, listMessages, loadPersistedIdentity, loadProfile, makeId, openMessage, parseTransferQr, passwordStrengthError,
   persistIdentity, putContact, putMessage, qrAvatarOf, randomBytes, recordToStored, RelayTransport, saveProfile, sealMessage,
-  setBiometricEnabled, setLocalLock, toB64, toHex, toStored, transferQrPayload, unlockWithBiometric, unlockWithPassword,
+  setBiometricEnabled, setLocalLock, shortDid, toB64, toHex, toStored, transferQrPayload, unlockWithBiometric, unlockWithPassword,
   type Contact, type IdentityMaterial, type LockStatus, type Peer, type PlainMessage, type Profile, type TransferPairing,
   type StoredMessage, type Transport, type TransferMode,
 } from '@nexuschat/core'
@@ -851,12 +851,7 @@ export default function App() {
   return (
     <SafeAreaView style={styles.safe}>
       <StatusBar barStyle="light-content" backgroundColor="#070b18" />
-      <View style={styles.header}>
-        <Text style={styles.brand}>NexusChat</Text>
-        <Text style={styles.muted}>{identity.shortDid}</Text>
-        <TouchableOpacity onPress={() => setQrOpen(true)}><Text style={styles.link}>我的二维码</Text></TouchableOpacity>
-      </View>
-
+      {/* 顶栏跟随场景切换（与 web 同口径）：会话内=对方身份，其余=应用入口 */}
       {activeChat ? (
         <>
           <View style={styles.header}>
@@ -864,7 +859,11 @@ export default function App() {
             <View style={styles.avatarSm}>
               {activeChat.avatar ? <Image source={{ uri: activeChat.avatar }} style={styles.avatarImg} /> : <Text style={styles.avatarText}>{contactDisplayName(activeChat).slice(0, 1).toUpperCase()}</Text>}
             </View>
-            <Text style={styles.h2}>{contactDisplayName(activeChat)}</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.h2} numberOfLines={1}>{contactDisplayName(activeChat)}</Text>
+              <Text style={styles.muted} numberOfLines={1}>{shortDid(activeChat.did)}</Text>
+            </View>
+            <TouchableOpacity onPress={() => setQrOpen(true)}><Text style={styles.link}>二维码</Text></TouchableOpacity>
           </View>
           <ScrollView
             ref={chatScrollRef}
@@ -899,6 +898,12 @@ export default function App() {
           </View>
         </>
       ) : (
+        <>
+          <View style={styles.header}>
+            <Text style={styles.brand}>NexusChat</Text>
+            <Text style={styles.muted}>{identity.shortDid}</Text>
+            <TouchableOpacity onPress={() => setQrOpen(true)}><Text style={styles.link}>我的二维码</Text></TouchableOpacity>
+          </View>
         <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
           {screen === 'chats' && (
             <>
@@ -1156,6 +1161,7 @@ export default function App() {
             </>
           )}
         </ScrollView>
+        </>
       )}
 
       <View style={styles.tabs}>

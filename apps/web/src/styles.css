@@ -91,6 +91,10 @@ a { color: var(--accent); }
 .brand { font-family: Georgia, "Times New Roman", serif; font-weight: 700; letter-spacing: .03em; font-size: 18px; }
 .brand small { display: block; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; font-weight: 400; font-size: 11px; color: var(--muted); margin-top: 2px; letter-spacing: .06em; }
 .topbar .spacer { flex: 1; }
+/* 会话内顶栏 = 对方身份（主流聊天应用同款）：返回键更紧凑，身份块可截断 */
+.topbar-chat { gap: 10px; padding-left: 12px; padding-right: 12px; }
+.topbar-chat .title-line { font-size: 15px; line-height: 1.3; }
+.topbar-chat .sub-line { font-size: 11px; margin-top: 1px; }
 .icon-btn {
   border: 1px solid var(--line); background: var(--panel); color: var(--text);
   width: 36px; height: 36px; border-radius: 12px; display: grid; place-items: center;
