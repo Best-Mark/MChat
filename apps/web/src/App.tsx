@@ -187,9 +187,12 @@ export default function App() {
   const [draft, setDraft] = useState('')
   const [peers, setPeers] = useState<PeerView[]>([])
   const [toast, setToast] = useState<Toast | null>(null)
-  const [sheet, setSheet] = useState<'add' | 'qr' | 'logout' | 'media' | 'lock' | 'profile' | 'identity' | 'xfer' | 'update' | null>(null)
+  const [sheet, setSheet] = useState<'add' | 'qr' | 'logout' | 'media' | 'lock' | 'profile' | 'identity' | 'xfer' | 'update' | 'alias' | null>(null)
   const [didInput, setDidInput] = useState('')
   const [aliasInput, setAliasInput] = useState('')
+  /** 备注编辑：目标联系人 + 草稿（添加时能填，之后随时可改） */
+  const [aliasTarget, setAliasTarget] = useState<Contact | null>(null)
+  const [aliasDraft, setAliasDraft] = useState('')
   /** 设备迁移：本机会话地址 + 扫到的新设备配对；进入前先选角色 */
   const [devAddr, setDevAddr] = useState('')
   const [pair, setPair] = useState<TransferPairing | null>(null)
@@ -1118,14 +1121,24 @@ export default function App() {
         {activeChat ? (
           <>
             <button className="icon-btn" title="返回会话" onClick={() => setActiveChat(null)}>‹</button>
-            <div className="avatar sm">{activeChat.avatar ? <img src={activeChat.avatar} alt="" /> : contactDisplayName(activeChat).slice(0, 1).toUpperCase()}</div>
-            <div className="grow">
-              <div className="title-line ellipsis">
-                {contactDisplayName(activeChat)}
-                {isStranger(activeChat.did) && <span className="chip warn" style={{ marginLeft: 8 }}>未添加</span>}
+            <div
+              className="topbar-peer"
+              title={isStranger(activeChat.did) ? '未添加为联系人' : '点击编辑备注'}
+              onClick={() => { if (!isStranger(activeChat.did)) openAlias(activeChat) }}
+              style={{ cursor: isStranger(activeChat.did) ? 'default' : 'pointer' }}
+            >
+              <div className="avatar sm">{activeChat.avatar ? <img src={activeChat.avatar} alt="" /> : contactDisplayName(activeChat).slice(0, 1).toUpperCase()}</div>
+              <div className="grow">
+                <div className="title-line ellipsis">
+                  {contactDisplayName(activeChat)}
+                  {isStranger(activeChat.did) && <span className="chip warn" style={{ marginLeft: 8 }}>未添加</span>}
+                </div>
+                <div className="sub-line mono ellipsis">{shortDid(activeChat.did)}</div>
               </div>
-              <div className="sub-line mono ellipsis">{shortDid(activeChat.did)}</div>
             </div>
+            {!isStranger(activeChat.did) && (
+              <button className="icon-btn" title="编辑备注" onClick={() => openAlias(activeChat)}>✎</button>
+            )}
             {isStranger(activeChat.did) && (
               <button className="btn slim primary" onClick={() => void addContactFor(activeChat.did, contactDisplayName(activeChat))}>添加</button>
             )}
@@ -1444,6 +1457,11 @@ export default function App() {
                 <div className="list-item" key={c.did} onClick={() => { openChat(c) }}>
                   <div className="avatar">{c.avatar ? <img src={c.avatar} alt="" /> : contactDisplayName(c).slice(0, 1).toUpperCase()}</div>
                   <div className="grow"><div className="title-line">{contactDisplayName(c)}</div><div className="sub-line mono ellipsis">{c.did.slice(0, 34)}…</div></div>
+                  <button
+                    className="icon-btn"
+                    title="编辑备注"
+                    onClick={(e) => { e.stopPropagation(); openAlias(c) }}
+                  >✎</button>
                 </div>
               ))}
               <button className="btn" onClick={() => setSheet('add')}>＋ 通过公钥 / 二维码添加</button>
@@ -1652,6 +1670,34 @@ export default function App() {
             <input className="field" value={aliasInput} onChange={(e) => setAliasInput(e.target.value)} placeholder="例如：张三" />
             <div style={{ height: 16 }} />
             <button className="btn primary" onClick={() => void addContact()}>添加</button>
+          </div>
+        </div>
+      )}
+
+      {sheet === 'alias' && aliasTarget && (
+        <div className="sheet-mask" onClick={() => setSheet(null)}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="grabber" />
+            <h3>编辑备注</h3>
+            <div className="profile-mini" style={{ justifyContent: 'center', marginBottom: 8 }}>
+              <div className="avatar">{aliasTarget.avatar ? <img src={aliasTarget.avatar} alt="" /> : contactDisplayName(aliasTarget).slice(0, 1).toUpperCase()}</div>
+              <div style={{ textAlign: 'left' }}>
+                <div className="title-line">{contactDisplayName(aliasTarget)}</div>
+                <div className="sub-line mono ellipsis">{shortDid(aliasTarget.did)}</div>
+              </div>
+            </div>
+            <label>备注名称</label>
+            <input
+              className="field"
+              value={aliasDraft}
+              onChange={(e) => setAliasDraft(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') void saveAlias() }}
+              placeholder="例如：张三（留空恢复默认显示）"
+              autoFocus
+            />
+            <p className="muted small">备注只保存在本机，方便识别对方；不影响对方自己设置的昵称。</p>
+            <div style={{ height: 12 }} />
+            <button className="btn primary" onClick={() => void saveAlias()}>保存</button>
           </div>
         </div>
       )}
@@ -1920,6 +1966,28 @@ export default function App() {
     } finally {
       dlAbort.current = null
       setDl(null)
+    }
+  }
+
+  /** 打开备注编辑（会话头点击 / 联系人列表 ✎ 都走这里） */
+  function openAlias(c: Contact) {
+    setAliasTarget(c)
+    setAliasDraft(c.alias && c.alias !== shortDid(c.did) ? c.alias : '')
+    setSheet('alias')
+  }
+
+  async function saveAlias() {
+    if (!identity || !aliasTarget) return
+    const next: Contact = { ...aliasTarget, alias: aliasDraft.trim() }
+    try {
+      await putContact(next, identity.vaultKey)
+      await reload(identity)
+      // 会话头同步显示新备注（渲染链上的派生对象要手动同步）
+      setActiveChat((prev) => (prev && prev.did === next.did ? next : prev))
+      setSheet(null)
+      showToast('备注已保存', 'ok')
+    } catch (e) {
+      showToast(`备注保存失败：${(e as Error).message}`, 'error')
     }
   }
 

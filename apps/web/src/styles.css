@@ -438,6 +438,9 @@ a.card:hover { background: var(--panel-strong); border-color: rgba(201,164,104,.
 .landing-download-row .btn.slim { width: auto; }
 .landing-dl-btns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 
+/* 会话头顶栏：对方身份块整体可点（编辑备注），布局与顶栏其他项对齐 */
+.topbar-peer { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; }
+
 /* 未读角标：会话行 + 底部 tab */
 .unread-badge {
   display: inline-block; min-width: 18px; height: 18px; padding: 0 5px;

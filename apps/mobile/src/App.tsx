@@ -86,6 +86,9 @@ export default function App() {
   const [peers, setPeers] = useState<Peer[]>([])
   const [qrOpen, setQrOpen] = useState(false)
   const [addOpen, setAddOpen] = useState(false)
+  /** 备注编辑：目标联系人 + 草稿（添加时能填，之后随时可改） */
+  const [aliasTarget, setAliasTarget] = useState<Contact | null>(null)
+  const [aliasDraft, setAliasDraft] = useState('')
   const [didInput, setDidInput] = useState('')
   const [aliasInput, setAliasInput] = useState('')
   /** 设备迁移：本机会话地址 + 识别到的新设备配对 */
@@ -571,6 +574,26 @@ export default function App() {
     }
   }
 
+  /** 打开备注编辑（会话头点击 / 联系人列表「备注」都走这里） */
+  function openAlias(c: Contact) {
+    setAliasTarget(c)
+    setAliasDraft(c.alias && c.alias !== shortDid(c.did) ? c.alias : '')
+  }
+
+  async function saveAlias() {
+    if (!identity || !aliasTarget) return
+    const next: Contact = { ...aliasTarget, alias: aliasDraft.trim() }
+    try {
+      await putContact(next, identity.vaultKey)
+      await reload(identity)
+      setActiveChat((prev) => (prev && prev.did === next.did ? next : prev))
+      setAliasTarget(null)
+      notify('已保存', '备注已更新')
+    } catch (e) {
+      notify('备注保存失败', (e as Error).message)
+    }
+  }
+
   /** 握手：添加联系人后告知对方（对方未加你时也能在陌生人会话看到），离线由 outbox 补发 */
   async function sendHelloTo(contact: Contact) {
     const me = identityRef.current
@@ -897,10 +920,14 @@ export default function App() {
             <View style={styles.avatarSm}>
               {activeChat.avatar ? <Image source={{ uri: activeChat.avatar }} style={styles.avatarImg} /> : <Text style={styles.avatarText}>{contactDisplayName(activeChat).slice(0, 1).toUpperCase()}</Text>}
             </View>
-            <View style={{ flex: 1 }}>
+            <TouchableOpacity
+              style={{ flex: 1 }}
+              disabled={isStranger(activeChat.did)}
+              onPress={() => { if (!isStranger(activeChat.did)) openAlias(activeChat) }}
+            >
               <Text style={styles.h2} numberOfLines={1}>{contactDisplayName(activeChat)}{isStranger(activeChat.did) ? '（未添加）' : ''}</Text>
-              <Text style={styles.muted} numberOfLines={1}>{shortDid(activeChat.did)}</Text>
-            </View>
+              <Text style={styles.muted} numberOfLines={1}>{shortDid(activeChat.did)}{isStranger(activeChat.did) ? '' : ' · 点击改备注'}</Text>
+            </TouchableOpacity>
             {isStranger(activeChat.did) && (
               <TouchableOpacity style={styles.primarySmall} onPress={() => { void (async () => {
                 const c = contactFromDid(activeChat.did, contactDisplayName(activeChat))
@@ -997,6 +1024,7 @@ export default function App() {
                       <Text style={styles.title}>{contactDisplayName(c)}</Text>
                       <Text style={styles.muted}>{c.did.slice(0, 26)}…</Text>
                     </View>
+                    <TouchableOpacity onPress={() => openAlias(c)}><Text style={styles.link}>备注</Text></TouchableOpacity>
                   </View>
                 </View>
               ))}
@@ -1272,6 +1300,25 @@ export default function App() {
             <TextInput style={styles.input} value={aliasInput} onChangeText={setAliasInput} placeholder="备注名称" placeholderTextColor="#9e9587" />
             <TouchableOpacity style={styles.primary} onPress={() => void addContact()}><Text style={styles.primaryText}>添加</Text></TouchableOpacity>
             <TouchableOpacity style={styles.btn} onPress={() => setAddOpen(false)}><Text style={styles.btnText}>取消</Text></TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={aliasTarget !== null} transparent animationType="slide" onRequestClose={() => setAliasTarget(null)}>
+        <View style={styles.modalMask}>
+          <View style={styles.modal}>
+            <Text style={styles.h2}>编辑备注</Text>
+            <Text style={styles.muted}>{aliasTarget ? contactDisplayName(aliasTarget) : ''} · {aliasTarget ? shortDid(aliasTarget.did) : ''}</Text>
+            <TextInput
+              style={styles.input}
+              value={aliasDraft}
+              onChangeText={setAliasDraft}
+              placeholder="备注名称（留空恢复默认显示）"
+              placeholderTextColor="#9e9587"
+            />
+            <Text style={styles.muted}>备注只保存在本机，方便识别对方；不影响对方自己设置的昵称。</Text>
+            <TouchableOpacity style={styles.primary} onPress={() => void saveAlias()}><Text style={styles.primaryText}>保存</Text></TouchableOpacity>
+            <TouchableOpacity style={styles.btn} onPress={() => setAliasTarget(null)}><Text style={styles.btnText}>取消</Text></TouchableOpacity>
           </View>
         </View>
       </Modal>
