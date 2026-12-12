@@ -42,6 +42,7 @@ const mediaKindOf = (mime?: string, name?: string): 'image' | 'video' | 'file' =
 }
 
 const plainLabel = (body: PlainMessage) => {
+  if (body.kind === 'hello') return body.text || '我把你添加为联系人了'
   if (body.kind === 'voice') return '[语音消息]'
   if (body.kind === 'media') {
     const m = body.media
@@ -53,7 +54,7 @@ const plainLabel = (body: PlainMessage) => {
   return body.text ?? ''
 }
 
-const kindTagOf = (kind: string) => (kind === 'text' ? '端到端密文' : kind === 'voice' ? '加密语音' : '加密附件')
+const kindTagOf = (kind: string) => (kind === 'hello' ? '打招呼' : kind === 'text' ? '端到端密文' : kind === 'voice' ? '加密语音' : '加密附件')
 
 /** 图片附件 → dataURI（RN <Image> 直接渲染，零额外依赖） */
 const imageRefOf = (body: PlainMessage): { uri: string; caption?: string } | undefined => {
@@ -231,8 +232,12 @@ export default function App() {
           if (seenIds.current.has(env.id)) return // 补发/重复投递幂等
           seenIds.current.add(env.id)
         }
-        const from = contactsRef.current.find((c) => c.did === env.from)
-        if (!from) return
+        // 陌生人消息不再静默丢弃：从 did 解析对方公钥验签解密，进「陌生人会话」
+        const known = contactsRef.current.find((c) => c.did === env.from)
+        let from = known
+        if (!from) {
+          try { from = contactFromDid(env.from) } catch { return }
+        }
         try {
           const body = await openMessage(env, self, from.xPub, from.edPub)
           const stored = toStored(env, 'in', body.media?.cid)
@@ -241,7 +246,10 @@ export default function App() {
           setPlain((prev) => ({ ...prev, [stored.id]: plainLabel(body) }))
           const imgIn = imageRefOf(body)
           if (imgIn) setMediaImgs((prev) => ({ ...prev, [stored.id]: imgIn }))
-          notify('收到新消息', `${contactDisplayName(from)}：${plainLabel(body)}`)
+          const label = contactDisplayName(from)
+          if (body.kind === 'hello') notify('新的联系人', `${label} 把你添加为联系人了`)
+          else if (!known) notify('新联系人来信', `${label}：${plainLabel(body)}`)
+          else notify('收到新消息', `${label}：${plainLabel(body)}`)
         } catch {
           notify('无法解密', '收到一条不属于当前身份的消息')
         }
@@ -563,13 +571,31 @@ export default function App() {
     }
   }
 
+  /** 握手：添加联系人后告知对方（对方未加你时也能在陌生人会话看到），离线由 outbox 补发 */
+  async function sendHelloTo(contact: Contact) {
+    const me = identityRef.current
+    if (!me) return
+    try {
+      const body: PlainMessage = { kind: 'hello', from: me.did, to: contact.did, text: '我把你添加为联系人了，开始加密对话吧', ts: Date.now() }
+      const env = await sealMessage(body, me, contact.xPub)
+      const stored = toStored(env, 'out')
+      await putMessage(stored, me.vaultKey)
+      await enqueueOutbox(env, me.vaultKey)
+      transport.current?.sendEnvelope(env)
+      setMessages((prev) => [...prev, stored])
+      setPlain((prev) => ({ ...prev, [stored.id]: body.text! }))
+    } catch { /* 握手失败不影响添加本身，对方还能收到普通消息 */ }
+  }
+
   async function addContact() {
     if (!identity) return
     try {
       const contact = didInput.trim().startsWith('{') ? contactFromQr(didInput.trim()) : contactFromDid(didInput.trim(), aliasInput || undefined)
       if (contact.did === identity.did) throw new Error('不能添加自己为联系人')
+      const existed = contacts.some((c) => c.did === contact.did)
       await putContact(contact, identity.vaultKey)
       await reload(identity)
+      if (!existed) void sendHelloTo(contact)
       setAddOpen(false)
       setDidInput('')
       setAliasInput('')
@@ -847,6 +873,18 @@ export default function App() {
     const prev = lastByChat.get(m.chatDid)
     if (!prev || prev.ts <= m.ts) lastByChat.set(m.chatDid, m)
   }
+  // 会话线程 = 联系人 + 陌生人（有消息往来但尚未添加，消息不再无从得知）
+  const chatPeers: Contact[] = (() => {
+    const map = new Map<string, Contact>()
+    for (const c of contacts) map.set(c.did, c)
+    for (const m of messages) {
+      if (!map.has(m.chatDid)) {
+        try { map.set(m.chatDid, contactFromDid(m.chatDid)) } catch { /* 坏 did 忽略 */ }
+      }
+    }
+    return [...map.values()].sort((a, b) => (lastByChat.get(b.did)?.ts ?? 0) - (lastByChat.get(a.did)?.ts ?? 0))
+  })()
+  const isStranger = (did: string) => !contacts.some((c) => c.did === did)
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -860,9 +898,19 @@ export default function App() {
               {activeChat.avatar ? <Image source={{ uri: activeChat.avatar }} style={styles.avatarImg} /> : <Text style={styles.avatarText}>{contactDisplayName(activeChat).slice(0, 1).toUpperCase()}</Text>}
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.h2} numberOfLines={1}>{contactDisplayName(activeChat)}</Text>
+              <Text style={styles.h2} numberOfLines={1}>{contactDisplayName(activeChat)}{isStranger(activeChat.did) ? '（未添加）' : ''}</Text>
               <Text style={styles.muted} numberOfLines={1}>{shortDid(activeChat.did)}</Text>
             </View>
+            {isStranger(activeChat.did) && (
+              <TouchableOpacity style={styles.primarySmall} onPress={() => { void (async () => {
+                const c = contactFromDid(activeChat.did, contactDisplayName(activeChat))
+                const existed = contacts.some((x) => x.did === c.did)
+                await putContact(c, identity.vaultKey)
+                await reload(identity)
+                if (!existed) void sendHelloTo(c)
+                notify('已添加联系人', contactDisplayName(c))
+              })() }}><Text style={styles.primaryText}>添加</Text></TouchableOpacity>
+            )}
             <TouchableOpacity onPress={() => setQrOpen(true)}><Text style={styles.link}>二维码</Text></TouchableOpacity>
           </View>
           <ScrollView
@@ -910,8 +958,8 @@ export default function App() {
           {screen === 'chats' && (
             <>
               <Text style={styles.section}>最近会话</Text>
-              {contacts.length === 0 && <Text style={styles.muted}>还没有联系人，去「联系人」添加公钥。</Text>}
-              {contacts.map((c) => {
+              {chatPeers.length === 0 && <Text style={styles.muted}>还没有联系人，去「联系人」添加公钥。</Text>}
+              {chatPeers.map((c) => {
                 const last = lastByChat.get(c.did)
                 return (
                   <TouchableOpacity key={c.did} style={styles.card} onPress={() => setActiveChat(c)}>
@@ -920,7 +968,7 @@ export default function App() {
                         {c.avatar ? <Image source={{ uri: c.avatar }} style={styles.avatarImg} /> : <Text style={styles.avatarText}>{contactDisplayName(c).slice(0, 1).toUpperCase()}</Text>}
                       </View>
                       <View style={{ flex: 1 }}>
-                        <Text style={styles.title}>{contactDisplayName(c)}</Text>
+                        <Text style={styles.title}>{contactDisplayName(c)}{isStranger(c.did) ? '（未添加）' : ''}</Text>
                         <Text style={styles.muted}>{last ? plain[last.id] ?? '…' : '开始一段加密对话'}</Text>
                       </View>
                     </View>

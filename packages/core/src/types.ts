@@ -1,5 +1,6 @@
 export type PlainMessage = {
-  kind: 'text' | 'media' | 'voice' | 'tx'
+  /** hello = 添加联系人时的握手消息（对方未加你时也能看到并回加）；其余为常规消息 */
+  kind: 'text' | 'media' | 'voice' | 'tx' | 'hello'
   from: string
   to: string
   text?: string

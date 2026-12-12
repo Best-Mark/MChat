@@ -127,6 +127,22 @@ export async function deleteMessage(id: string): Promise<void> {
   await (await driver()).del('messages', id)
 }
 
+/** 更新消息投递状态（queued → sent → delivered）；记录不存在则静默忽略 */
+export async function setMessageStatus(
+  id: string,
+  status: StoredMessage['status'],
+  key: Uint8Array,
+): Promise<void> {
+  const d = await driver()
+  const row = await d.get('messages', id)
+  if (!row) return
+  try {
+    const msg = await unseal<StoredMessage>(row as Sealed, key)
+    if (msg.status === status) return
+    await d.put('messages', id, await seal({ ...msg, status }, key))
+  } catch { /* 非本身份记录：不动 */ }
+}
+
 /** 未收到 ACK 的出站信封：对方不在线先排队，上线补发，确认后出队 */
 export type OutboxItem = {
   id: string

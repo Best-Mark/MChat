@@ -437,6 +437,20 @@ a.card:hover { background: var(--panel-strong); border-color: rgba(201,164,104,.
 }
 .landing-download-row .btn.slim { width: auto; }
 .landing-dl-btns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+
+/* 未读角标：会话行 + 底部 tab */
+.unread-badge {
+  display: inline-block; min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: 99px; background: var(--danger, #c0563c); color: #fff;
+  font-size: 11px; line-height: 18px; text-align: center; margin-top: 4px;
+}
+.tab { position: relative; }
+.tab-badge {
+  position: absolute; top: 2px; right: 50%; margin-right: -22px;
+  min-width: 16px; height: 16px; padding: 0 4px;
+  border-radius: 99px; background: var(--danger, #c0563c); color: #fff;
+  font-size: 10px; line-height: 16px; text-align: center;
+}
 .landing-footer {
   margin-top: 56px; padding-top: 22px; border-top: 1px solid var(--line);
   color: var(--muted); font-size: 12px; line-height: 2;

@@ -33,7 +33,7 @@ import { getBiometricStore } from '@nexuschat/core/platform'
 import { RelayTransport } from '@nexuschat/core/relay-transport'
 import { P2PTransport, type ReceivedFile, type Transport } from '@nexuschat/core/transport'
 import type { Contact, PlainMessage, StoredMessage } from '@nexuschat/core/types'
-import { burnMessages, listContacts, listMessages, putContact, putMessage } from '@nexuschat/core/vault'
+import { burnMessages, listContacts, listMessages, putContact, putMessage, setMessageStatus } from '@nexuschat/core/vault'
 import { APP_VERSION, compareVersions, downloadWithProgress, fetchSiteConfig, fmtBytes, siteConfigUrl, type SiteConfig } from './site-config'
 
 type Tab = 'chats' | 'contacts' | 'me'
@@ -98,6 +98,7 @@ const mediaKindOf = (mime?: string, name?: string): MediaView['kind'] => {
 }
 
 const describeBody = (p: PlainMessage) => {
+  if (p.kind === 'hello') return p.text || '我把你添加为联系人了，开始加密对话吧'
   if (p.kind === 'voice') return `[语音 ${fmtVoice(p.voice?.durationMs ?? 0)}]`
   if (p.kind === 'media') {
     const m = p.media
@@ -128,6 +129,50 @@ const mediaViewOf = (p: PlainMessage): MediaView | undefined => {
 }
 
 const EMOJIS = ['😀', '😁', '😂', '🤣', '😊', '😍', '😘', '🤔', '😅', '😭', '😎', '👍', '🙏', '💪', '🔥', '✨', '🎉', '❤️', '💙', '🌙', '⭐', '🚀', '☕', '✅']
+
+// ---------- 来消息提醒：系统通知 + 提示音 + 未读角标（细节决定「对方无从知道」） ----------
+const notifyPref = {
+  get enabled() { return localStorage.getItem('nexuschat.notify') !== 'off' },
+  set enabled(v: boolean) { localStorage.setItem('nexuschat.notify', v ? 'on' : 'off') },
+}
+
+let beepCtx: AudioContext | null = null
+function playBeep() {
+  try {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+    if (!Ctx) return
+    beepCtx = beepCtx || new Ctx()
+    const ctx = beepCtx
+    if (ctx.state === 'suspended') void ctx.resume()
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+    osc.type = 'sine'
+    osc.frequency.value = 660
+    gain.gain.setValueAtTime(0.0001, ctx.currentTime)
+    gain.gain.exponentialRampToValueAtTime(0.12, ctx.currentTime + 0.01)
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.18)
+    osc.connect(gain).connect(ctx.destination)
+    osc.start()
+    osc.stop(ctx.currentTime + 0.2)
+  } catch { /* 无声环境/被浏览器拒绝：不打断收信 */ }
+}
+
+/** 系统通知（需用户授权）：拒绝/不支持时静默回落提示音 + 标题角标 */
+function notifySystem(title: string, body: string) {
+  if (!notifyPref.enabled) return
+  playBeep()
+  try {
+    if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+      new Notification(title, { body, tag: 'nexuschat-msg' })
+    } else if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      void Notification.requestPermission().catch(() => { /* 用户拒绝也不打断 */ })
+    }
+  } catch { /* 老 WebView 无 Notification：提示音兜底 */ }
+}
+
+function notifyKindOf(kind: PlainMessage['kind']): string {
+  return kind === 'hello' ? '打招呼' : kind === 'voice' ? '加密语音' : kind === 'media' ? '加密附件' : kind === 'tx' ? '交易请求' : '端到端密文'
+}
 
 export default function App() {
   const [booting, setBooting] = useState(true)
@@ -219,6 +264,24 @@ export default function App() {
   const contactsRef = useRef<Contact[]>([])
   /** 已处理过的信封 id：补发/重复投递幂等，不重复入库与提示 */
   const seenIds = useRef<Set<string>>(new Set())
+  /** 会话已读水位（localStorage 持久化）：未读角标与标题提醒的依据 */
+  const [lastRead, setLastRead] = useState<Record<string, number>>(() => {
+    try { return JSON.parse(localStorage.getItem('nexuschat.lastRead') || '{}') as Record<string, number> } catch { return {} }
+  })
+  const lastReadRef = useRef(lastRead)
+  const activeChatRef = useRef<Contact | null>(null)
+  /** 通知开关（notifyPref 落 localStorage）；tick 仅用于触发重渲染 */
+  const [notifyTick, setNotifyTick] = useState(0)
+  useEffect(() => { lastReadRef.current = lastRead; localStorage.setItem('nexuschat.lastRead', JSON.stringify(lastRead)) }, [lastRead])
+  useEffect(() => { activeChatRef.current = activeChat }, [activeChat])
+  /** 未读总数 = 对端发来且超过已读水位的消息 */
+  const totalUnread = useMemo(
+    () => messages.reduce((n, m) => n + (m.direction === 'in' && m.ts > (lastRead[m.chatDid] || 0) ? 1 : 0), 0),
+    [messages, lastRead],
+  )
+  useEffect(() => {
+    document.title = totalUnread ? `(${totalUnread}) NexusChat` : 'NexusChat'
+  }, [totalUnread])
   const chatScroll = useRef<HTMLDivElement | null>(null)
   const composerRef = useRef<HTMLTextAreaElement | null>(null)
   const recRef = useRef<{ recorder: MediaRecorder; stream: MediaStream; startedAt: number; cancelled: boolean; to: string } | null>(null)
@@ -303,6 +366,7 @@ export default function App() {
         : new P2PTransport(me.did, deviceName, addr)
       transport.current = t
       bindOutbox(t, me.vaultKey) // ACK 出队 + 对端上线自动补发未确认信封
+      t.onAck((id) => { void setMessageStatus(id, 'delivered', me.vaultKey) }) // 回执 → 已送达
       t.onPeers((list) => setPeers(list))
       t.onEnvelope(async (env) => {
         const self = identityRef.current
@@ -311,8 +375,12 @@ export default function App() {
           if (seenIds.current.has(env.id)) return // 补发/重复投递幂等
           seenIds.current.add(env.id)
         }
-        const from = contactsRef.current.find((c) => c.did === env.from)
-        if (!from) return
+        // 陌生人消息不再静默丢弃：从 did 解析对方公钥验签解密，进「陌生人会话」
+        const known = contactsRef.current.find((c) => c.did === env.from)
+        let from = known
+        if (!from) {
+          try { from = contactFromDid(env.from) } catch { return }
+        }
         try {
           const body = await openMessage(env, self, from.xPub, from.edPub)
           const stored = toStored(env, 'in', body.media?.cid)
@@ -323,7 +391,21 @@ export default function App() {
           if (url) setVoiceUrls((prev) => ({ ...prev, [stored.id]: url }))
           const mvIn = mediaViewOf(body)
           if (mvIn) setMediaViews((prev) => ({ ...prev, [stored.id]: mvIn }))
-          showToast(`收到 ${contactDisplayName(from)} 的消息`, 'ok')
+          const label = contactDisplayName(from)
+          const inActive = activeChatRef.current?.did === env.from
+          if (inActive) {
+            // 正在本会话：即时算已读，不弹打扰
+            setLastRead((prev) => ({ ...prev, [env.from]: Date.now() }))
+          } else if (body.kind === 'hello') {
+            showToast(`${label} 把你添加为联系人`, 'ok')
+            notifySystem('新的联系人', `${label} 把你添加为联系人了`)
+          } else if (!known) {
+            showToast(`${label} 发来消息 · 未添加为联系人`, 'ok')
+            notifySystem('新联系人来信', `${label}：${describeBody(body)}`)
+          } else {
+            showToast(`收到 ${label} 的消息`, 'ok')
+            notifySystem(`收到 ${label} 的消息`, describeBody(body))
+          }
         } catch {
           showToast('收到一条无法解密的消息', 'error')
         }
@@ -744,8 +826,13 @@ export default function App() {
       return
     }
     try {
+      const existed = contacts.some((c) => c.did === contact.did)
       await putContact(contact, identity.vaultKey)
       await reload(identity)
+      // 握手：添加即告知对方（对方未加你时也能在陌生人会话看到），离线由 outbox 补发
+      if (!existed) {
+        void sendMessage({ kind: 'hello', from: identity.did, to: contact.did, text: '我把你添加为联系人了，开始加密对话吧', ts: Date.now() }, contact)
+      }
     } catch (e) {
       showToast(`添加失败：${(e as Error).message}`, 'error')
       return // 弹层保持打开，输入不丢
@@ -908,6 +995,24 @@ export default function App() {
     const prev = lastByChat.get(m.chatDid)
     if (!prev || prev.ts <= m.ts) lastByChat.set(m.chatDid, m)
   }
+  // 会话线程 = 联系人 + 陌生人（有消息往来但尚未添加，消息不再无从得知）
+  const chatPeers: Contact[] = (() => {
+    const map = new Map<string, Contact>()
+    for (const c of contacts) map.set(c.did, c)
+    for (const m of messages) {
+      if (!map.has(m.chatDid)) {
+        try { map.set(m.chatDid, contactFromDid(m.chatDid)) } catch { /* 坏 did 忽略 */ }
+      }
+    }
+    return [...map.values()].sort((a, b) => (lastByChat.get(b.did)?.ts ?? 0) - (lastByChat.get(a.did)?.ts ?? 0))
+  })()
+  const unreadOf = (did: string) =>
+    messages.reduce((n, m) => (m.chatDid === did && m.direction === 'in' && m.ts > (lastRead[did] || 0) ? n + 1 : n), 0)
+  const isStranger = (did: string) => !contacts.some((c) => c.did === did)
+  function openChat(c: Contact) {
+    setActiveChat(c)
+    setLastRead((prev) => ({ ...prev, [c.did]: Date.now() }))
+  }
 
   if (bootErr) {
     return (
@@ -1015,9 +1120,15 @@ export default function App() {
             <button className="icon-btn" title="返回会话" onClick={() => setActiveChat(null)}>‹</button>
             <div className="avatar sm">{activeChat.avatar ? <img src={activeChat.avatar} alt="" /> : contactDisplayName(activeChat).slice(0, 1).toUpperCase()}</div>
             <div className="grow">
-              <div className="title-line ellipsis">{contactDisplayName(activeChat)}</div>
+              <div className="title-line ellipsis">
+                {contactDisplayName(activeChat)}
+                {isStranger(activeChat.did) && <span className="chip warn" style={{ marginLeft: 8 }}>未添加</span>}
+              </div>
               <div className="sub-line mono ellipsis">{shortDid(activeChat.did)}</div>
             </div>
+            {isStranger(activeChat.did) && (
+              <button className="btn slim primary" onClick={() => void addContactFor(activeChat.did, contactDisplayName(activeChat))}>添加</button>
+            )}
           </>
         ) : subView === 'backup' ? (
           <>
@@ -1089,7 +1200,7 @@ export default function App() {
                         <div>{plain[m.id] ?? '…'}</div>
                       )}
                       {m.mediaCid && <div className="small mono muted" style={{ marginTop: 6 }}>CID {m.mediaCid.slice(0, 20)}…</div>}
-                      <div className="msg-time">{timeOf(m.ts)} · {m.envelope.kind === 'text' ? '端到端密文' : m.envelope.kind === 'voice' ? '加密语音' : '加密附件'}</div>
+                      <div className="msg-time">{timeOf(m.ts)} · {notifyKindOf(m.envelope.kind)}{m.direction === 'out' && m.status === 'delivered' ? ' · 已送达' : ''}</div>
                     </div>
                   </div>
                 </Fragment>
@@ -1279,22 +1390,29 @@ export default function App() {
           {tab === 'chats' && (
             <>
               <div className="section-title">最近会话</div>
-              {contacts.length === 0 && (
+              {chatPeers.length === 0 && (
                 <div className="card accent">
                   <p className="muted small">还没有联系人。添加公钥后即可开始端到端加密聊天。</p>
                   <button className="btn primary" onClick={() => setTab('contacts')}>去添加联系人</button>
                 </div>
               )}
-              {contacts.map((c) => {
+              {chatPeers.map((c) => {
                 const last = lastByChat.get(c.did)
+                const unread = unreadOf(c.did)
                 return (
-                  <button className="list-item" key={c.did} onClick={() => setActiveChat(c)}>
+                  <button className="list-item" key={c.did} onClick={() => openChat(c)}>
                     <div className="avatar">{c.avatar ? <img src={c.avatar} alt="" /> : contactDisplayName(c).slice(0, 1).toUpperCase()}</div>
                     <div className="grow">
-                      <div className="title-line">{contactDisplayName(c)}</div>
+                      <div className="title-line">
+                        {contactDisplayName(c)}
+                        {isStranger(c.did) && <span className="chip warn" style={{ marginLeft: 8 }}>未添加</span>}
+                      </div>
                       <div className="sub-line ellipsis">{last ? plain[last.id] ?? '…' : '开始一段加密对话'}</div>
                     </div>
-                    <div className="muted small">{last ? timeOf(last.ts) : ''}</div>
+                    <div style={{ textAlign: 'right' }}>
+                      <div className="muted small">{last ? timeOf(last.ts) : ''}</div>
+                      {unread > 0 && <div className="unread-badge">{unread > 99 ? '99+' : unread}</div>}
+                    </div>
                   </button>
                 )
               })}
@@ -1323,7 +1441,7 @@ export default function App() {
               {peers.length === 0 && <div className="card"><p className="muted small">打开另一个标签页/设备，3 秒内会在这里发现对方。</p></div>}
               <div className="section-title">联系人 · {contacts.length}</div>
               {contacts.map((c) => (
-                <div className="list-item" key={c.did} onClick={() => { setActiveChat(c) }}>
+                <div className="list-item" key={c.did} onClick={() => { openChat(c) }}>
                   <div className="avatar">{c.avatar ? <img src={c.avatar} alt="" /> : contactDisplayName(c).slice(0, 1).toUpperCase()}</div>
                   <div className="grow"><div className="title-line">{contactDisplayName(c)}</div><div className="sub-line mono ellipsis">{c.did.slice(0, 34)}…</div></div>
                 </div>
@@ -1347,13 +1465,32 @@ export default function App() {
               <p className="muted small" style={{ lineHeight: 1.7, margin: '-4px 4px 18px' }}>
                 头像与昵称只保存在本机，添加联系人时随公钥二维码点对点交换，不经任何服务器。
               </p>
-              <div className="section-title">外观</div>
+              <div className="section-title">外观与提醒</div>
               <button className="list-item" onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
                 <div className="grow">
                   <div className="title-line">深色模式</div>
                   <div className="sub-line">{theme === 'dark' ? '已开启 · 点击切换浅色' : '已关闭 · 点击切换深色'}</div>
                 </div>
                 <span className="muted">{theme === 'dark' ? '☀ 切浅色' : '🌙 切深色'}</span>
+              </button>
+              <button
+                key={notifyTick}
+                className="list-item"
+                onClick={() => {
+                  const next = !notifyPref.enabled
+                  notifyPref.enabled = next
+                  if (next && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+                    void Notification.requestPermission().catch(() => { /* 拒绝则只留提示音 */ })
+                  }
+                  showToast(next ? '消息通知已开启' : '消息通知已关闭', 'ok')
+                  setNotifyTick((n) => n + 1)
+                }}
+              >
+                <div className="grow">
+                  <div className="title-line">消息通知</div>
+                  <div className="sub-line">来消息时系统弹窗 + 提示音；关闭后仍保留未读角标</div>
+                </div>
+                <span className={`chip ${notifyPref.enabled ? 'cur' : ''}`}>{notifyPref.enabled ? '已开启' : '已关闭'}</span>
               </button>
 
               <div className="section-title">身份</div>
@@ -1431,6 +1568,7 @@ export default function App() {
         {TABS.map((t) => (
           <button key={t.id} className={`tab ${tab === t.id && !activeChat && !subView ? 'active' : ''}`} onClick={() => { setActiveChat(null); setSubView(null); setTab(t.id) }}>
             <span className="ic">{t.icon}</span><span>{t.label}</span>
+            {t.id === 'chats' && totalUnread > 0 && <span className="tab-badge">{totalUnread > 99 ? '99+' : totalUnread}</span>}
           </button>
         ))}
       </nav>
@@ -1795,8 +1933,13 @@ export default function App() {
       return
     }
     try {
+      const existed = contacts.some((c) => c.did === contact.did)
       await putContact(contact, identity.vaultKey)
       await reload(identity)
+      // 握手：添加即告知对方，对方在陌生人会话/联系人里都能看到
+      if (!existed) {
+        void sendMessage({ kind: 'hello', from: identity.did, to: contact.did, text: '我把你添加为联系人了，开始加密对话吧', ts: Date.now() }, contact)
+      }
       showToast(`已添加联系人 ${contactDisplayName(contact)}`, 'ok')
     } catch (e) {
       showToast(`添加失败：${(e as Error).message}`, 'error')
