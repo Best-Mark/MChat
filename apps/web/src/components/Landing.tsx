@@ -1,12 +1,23 @@
-import { useEffect, useState } from 'react'
-import { fetchSiteConfig } from '../site-config'
+import { useEffect, useMemo, useState } from 'react'
+import { fetchSiteConfig, fmtBytes, fmtDate, osLabelOf, type DownloadItem, type SiteConfig } from '../site-config'
 
 const REPO = 'https://github.com/Best-Mark/MChat'
 // 安装包放在站点 downloads/ 目录（相对路径，域名不写死）；打包见 docs/03-打包与分发.md
-// 首选管理后台发布的最新地址（/relay/config），失败回落此静态地址
+// 首选管理后台维护的下载注册表（/relay/config 自动接线），失败回落此静态地址
 const APK_URL = '/downloads/NexusChat-v1.0.0(1)-android.apk'
-const IOS_URL = '' // App Store 上架后填写
-const DESKTOP_URL = '' // 桌面安装包发布到 downloads/ 后填写（如 /downloads/NexusChat-v1.0.0-win-setup.exe）
+const IOS_URL = '' // App Store 上架后填写（管理后台可覆盖）
+const DESKTOP_URL = '' // 管理后台/下载目录自动发现优先；配置不可达时的静态回落
+
+/** 下载区副标题：管理端备注 + 自动解析的大小/日期 */
+function downloadSubline(item: DownloadItem | null, fallbackNote: string): string {
+  if (!item) return fallbackNote
+  const bits: string[] = []
+  if (item.notes) bits.push(item.notes)
+  else if (item.version) bits.push(`v${item.version}`)
+  if (item.size) bits.push(fmtBytes(item.size))
+  if (item.mtime) bits.push(fmtDate(item.mtime))
+  return bits.length ? bits.join(' · ') : fallbackNote
+}
 
 /**
  * 项目主页（白皮书式）：陈述项目理念、技术基础与技术路线。
@@ -14,19 +25,50 @@ const DESKTOP_URL = '' // 桌面安装包发布到 downloads/ 后填写（如 /d
  * 隐私与安全为唯一初衷，社区共建，为生态扩展（含数字货币等主流场景）留好位置。
  */
 export function Landing({ onEnter }: { onEnter: () => void }) {
-  const [apkUrl, setApkUrl] = useState(APK_URL)
-  const [apkNote, setApkNote] = useState('下载 APK 直接安装（需允许安装未知来源）')
+  const [cfg, setCfg] = useState<SiteConfig | null>(null)
 
-  // 安装包地址以管理后台发布为准；配置不可达时保持静态回落，不阻塞页面
+  // 安装包地址以管理后台维护的下载注册表为准（downloads/ 目录里新出现的文件也会自动出现）；
+  // 配置不可达时保持静态回落，不阻塞页面
   useEffect(() => {
     let alive = true
-    void fetchSiteConfig().then((cfg) => {
-      if (!alive || !cfg.android?.apkUrl) return
-      setApkUrl(cfg.android.apkUrl)
-      if (cfg.android.notes) setApkNote(cfg.android.notes)
+    void fetchSiteConfig().then((c) => {
+      if (alive) setCfg(c)
     }).catch(() => { /* 静默回落静态地址 */ })
     return () => { alive = false }
   }, [])
+
+  const downloads = useMemo(
+    () => (cfg && Array.isArray(cfg.downloads) ? cfg.downloads.filter((d) => d.enabled !== false) : []),
+    [cfg],
+  )
+  const androidDl = downloads.find((d) => d.platform === 'android') || null
+  const desktopDls = downloads.filter((d) => d.platform === 'desktop')
+
+  const apkUrl = cfg?.android?.apkUrl || androidDl?.url || APK_URL
+  const apkNote = downloadSubline(androidDl, cfg?.android?.notes || '下载 APK 直接安装（需允许安装未知来源）')
+  const iosUrl = cfg?.ios?.url || IOS_URL
+  // 桌面多系统包（exe/dmg/AppImage/deb）并列展示；单包时也是一排按系统命名的按钮
+  const desktopButtons: DownloadItem[] = desktopDls.length
+    ? desktopDls
+    : (DESKTOP_URL ? [{ id: 'static', platform: 'desktop', url: DESKTOP_URL, fileName: '' } as DownloadItem] : [])
+  const desktopSub = desktopButtons.length
+    ? [
+        ...new Set(desktopButtons.map((d) => osLabelOf(d)).filter(Boolean)),
+        desktopButtons[0]?.size ? fmtBytes(desktopButtons[0].size) : '',
+      ].filter(Boolean).join(' · ') || 'Windows / macOS / Linux 桌面客户端'
+    : 'Windows / macOS / Linux 构建中'
+
+  /** 进入 Web 版：新窗口打开应用本体（?app=1 跳过落地页），弹窗被拦截则回落当前页进入 */
+  const enterWeb = () => {
+    try {
+      const u = new URL(window.location.href)
+      u.searchParams.set('app', '1')
+      const w = window.open(u.toString(), '_blank', 'noopener,noreferrer')
+      if (!w) onEnter()
+    } catch {
+      onEnter()
+    }
+  }
 
   return (
     <div className="landing-page">
@@ -46,7 +88,7 @@ export function Landing({ onEnter }: { onEnter: () => void }) {
             聊天记录只存在于你自己的设备上。通讯自由由密码学守护，数据主权归还每一个人。
           </p>
           <div className="landing-actions">
-            <button className="btn primary" onClick={onEnter}>进入 Web 版</button>
+            <button className="btn primary" onClick={enterWeb}>进入 Web 版</button>
             <a className="btn" href={REPO} target="_blank" rel="noreferrer">查看源代码</a>
           </div>
         </div>
@@ -142,9 +184,9 @@ export function Landing({ onEnter }: { onEnter: () => void }) {
           <div className="landing-download-row">
             <div>
               <div className="title-line">Web 版</div>
-              <div className="sub-line">浏览器即开即用，无需安装</div>
+              <div className="sub-line">浏览器即开即用，无需安装（新窗口打开）</div>
             </div>
-            <button className="btn slim primary" onClick={onEnter}>立即进入</button>
+            <button className="btn slim primary" onClick={enterWeb}>立即进入</button>
           </div>
           <div className="landing-download-row">
             <div>
@@ -158,19 +200,27 @@ export function Landing({ onEnter }: { onEnter: () => void }) {
           <div className="landing-download-row">
             <div>
               <div className="title-line">iOS</div>
-              <div className="sub-line">{IOS_URL ? '前往 App Store 下载' : 'TestFlight / App Store 筹备中'}</div>
+              <div className="sub-line">{iosUrl ? '前往 App Store 下载' : 'TestFlight / App Store 筹备中'}</div>
             </div>
-            {IOS_URL
-              ? <a className="btn slim primary" href={IOS_URL} target="_blank" rel="noreferrer">前往下载</a>
+            {iosUrl
+              ? <a className="btn slim primary" href={iosUrl} target="_blank" rel="noreferrer">前往下载</a>
               : <span className="chip warn">即将开放</span>}
           </div>
           <div className="landing-download-row">
             <div>
               <div className="title-line">桌面版</div>
-              <div className="sub-line">{DESKTOP_URL ? 'Windows / macOS / Linux 桌面客户端' : 'Windows / macOS / Linux 构建中'}</div>
+              <div className="sub-line">{desktopSub}</div>
             </div>
-            {DESKTOP_URL
-              ? <a className="btn slim primary" href={DESKTOP_URL} target="_blank" rel="noreferrer">下载安装包</a>
+            {desktopButtons.length
+              ? (
+                  <div className="landing-dl-btns">
+                    {desktopButtons.map((d) => (
+                      <a key={d.id || d.url} className="btn slim primary" href={d.url} target="_blank" rel="noreferrer">
+                        {osLabelOf(d)}
+                      </a>
+                    ))}
+                  </div>
+                )
               : <span className="chip warn">即将开放</span>}
           </div>
           <div className="landing-download-row">

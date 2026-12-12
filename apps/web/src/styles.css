@@ -432,6 +432,7 @@ a.card:hover { background: var(--panel-strong); border-color: rgba(201,164,104,.
   padding: 15px 18px; margin-bottom: 10px;
 }
 .landing-download-row .btn.slim { width: auto; }
+.landing-dl-btns { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .landing-footer {
   margin-top: 56px; padding-top: 22px; border-top: 1px solid var(--line);
   color: var(--muted); font-size: 12px; line-height: 2;

@@ -18,6 +18,11 @@ import { fileURLToPath } from 'node:url'
  *   GET    /relay/admin/api/config              完整配置 + 发版列表（需鉴权）
  *   PUT    /relay/admin/api/config              保存配置（需鉴权）
  *   POST   /relay/admin/api/upload              上传 APK（需鉴权，原始流，管理页 XHR 显示上传进度条）
+ *   GET    /relay/admin/api/downloads            下载文件列表（需鉴权，含自动解析的大小/日期等元信息）
+ *   POST   /relay/admin/api/downloads/upload     上传任意安装包（apk/exe/dmg/AppImage/deb，需鉴权）
+ *   POST   /relay/admin/api/downloads/:id         改名/备注/启停（需鉴权）
+ *   POST   /relay/admin/api/downloads/:id/promote 设为该平台当前下载（需鉴权）
+ *   DELETE /relay/admin/api/downloads/:id         删除文件与登记（需鉴权）
  *   POST   /relay/admin/api/updates/:id/promote 把某次发版设为当前版本（需鉴权）
  *   DELETE /relay/admin/api/updates/:id         删除发版记录与安装包（需鉴权）
  *   GET    /relay/admin/api/deploy              部署状态 + 日志尾部（需鉴权）
@@ -25,6 +30,8 @@ import { fileURLToPath } from 'node:url'
  *   POST   /relay/admin/api/deploy/upload       上传部署包并安装（需鉴权，原始流 .tgz）
  *
  * 数据落 .data/（点目录已被 nginx 屏蔽），安装包落站点 downloads/（nginx 已放行 /downloads/）。
+ * 自愈：downloads/ 目录里新出现的安装包自动登记进注册表（手动 scp 上传也能上首页），
+ * 文件被删/改名后条目与死链自动对账修正；配置 JSON 损坏时备份为 .bak 并回落默认，不拖垮主流程。
  * 鉴权：进程环境变量 ADMIN_TOKEN（不设置则管理接口整体 503，公开配置不受影响）。
  * 部署：只执行固定脚本白名单（scripts/sync-site.sh、scripts/deploy-site.sh），
  * 不接受任何命令字符串——令牌泄露也不等于任意命令执行。
@@ -56,6 +63,7 @@ const DEFAULT_CONFIG = {
 // ---------- 存储（JSON 文件 + 原子写；缺失/损坏自动回落默认，自愈不拖垮主流程） ----------
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json')
 const UPDATES_FILE = path.join(DATA_DIR, 'updates.json')
+const DOWNLOADS_FILE = path.join(DATA_DIR, 'downloads.json')
 
 function readJson(file, fallback) {
   try {
@@ -63,6 +71,10 @@ function readJson(file, fallback) {
     const v = JSON.parse(raw)
     return v ?? fallback
   } catch {
+    // 自愈：损坏的 JSON 先备份再回落默认，避免下次写入把旧数据悄悄覆盖掉
+    try {
+      if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.bak`)
+    } catch { /* 备份失败也回落默认，不拖垮主流程 */ }
     return fallback
   }
 }
@@ -89,6 +101,132 @@ function loadConfig() {
 function loadUpdates() {
   const list = readJson(UPDATES_FILE, [])
   return Array.isArray(list) ? list : []
+}
+
+// ---------- 下载文件注册表（首页下载区唯一真相源；与 android 版本流并行不悖） ----------
+const INSTALLER_EXT = /\.(apk|exe|msi|dmg|appimage|deb)$/i
+
+function safeFileName(name) {
+  const n = String(name || '')
+  return /^[\w.\-()+ ]{1,100}\.[A-Za-z0-9]{1,10}$/.test(n) && !n.includes('..')
+}
+
+function classifyPlatform(fileName) {
+  const f = String(fileName || '').toLowerCase()
+  if (f.endsWith('.apk')) return 'android'
+  if (/\.(exe|msi|dmg|appimage|deb)$/.test(f)) return 'desktop'
+  return 'other'
+}
+
+function parseFileVersion(fileName) {
+  const m = /v?(\d+(?:\.\d+){1,3})/i.exec(String(fileName || ''))
+  return m ? m[1] : ''
+}
+
+function parseFileCode(fileName) {
+  const m = /\((\d{1,5})\)/.exec(String(fileName || ''))
+  return m ? Number(m[1]) : 0
+}
+
+function parseOsHint(fileName) {
+  const f = String(fileName || '').toLowerCase()
+  if (/\.(exe|msi)$/.test(f) || f.includes('win')) return 'windows'
+  if (f.endsWith('.dmg') || f.includes('mac')) return 'macos'
+  if (/\.(appimage|deb)$/.test(f) || f.includes('linux')) return 'linux'
+  return ''
+}
+
+function fileMeta(fullPath) {
+  try {
+    const st = fs.statSync(fullPath)
+    return { size: st.size, mtime: Math.floor(st.mtimeMs) }
+  } catch {
+    return null
+  }
+}
+
+function loadDownloads() {
+  const list = readJson(DOWNLOADS_FILE, [])
+  return Array.isArray(list) ? list : []
+}
+
+/**
+ * 自愈对账：downloads/ 目录 ↔ 注册表。
+ * - 目录里有、注册表没有（例如管理员手动 scp 上传了 EXE）→ 自动登记，首页立即可见；
+ * - 注册表有、文件已不在 → 剔除，杜绝死链；
+ * - 大小/修改日期一律以磁盘 stat 为准刷新（文件信息自动获得，不靠手填）。
+ */
+function reconcileDownloads() {
+  let dirty = false
+  try { fs.mkdirSync(DOWNLOADS_DIR, { recursive: true }) } catch { /* 目录不可写时按空表处理 */ }
+  let names = []
+  try {
+    names = fs.readdirSync(DOWNLOADS_DIR).filter((n) => !n.endsWith('.uploading') && !n.startsWith('.'))
+  } catch { names = [] }
+
+  const onDisk = new Map()
+  for (const name of names) {
+    if (!INSTALLER_EXT.test(name)) continue
+    const st = fileMeta(path.join(DOWNLOADS_DIR, name))
+    if (st && st.size > 0) onDisk.set(name, st)
+  }
+
+  const kept = []
+  for (const e of loadDownloads()) {
+    if (!e || typeof e.fileName !== 'string') { dirty = true; continue }
+    const st = onDisk.get(e.fileName)
+    if (!st) { dirty = true; continue }
+    const next = {
+      ...e,
+      platform: e.platform || classifyPlatform(e.fileName),
+      version: e.version || parseFileVersion(e.fileName),
+      os: e.os || parseOsHint(e.fileName),
+      url: `/downloads/${e.fileName}`,
+      size: st.size,
+      mtime: st.mtime,
+      enabled: e.enabled !== false,
+    }
+    if (next.size !== e.size || next.mtime !== e.mtime || next.url !== e.url
+      || next.platform !== e.platform || next.version !== e.version || next.os !== e.os
+      || next.enabled !== e.enabled) dirty = true
+    onDisk.delete(e.fileName)
+    kept.push(next)
+  }
+
+  for (const [name, st] of onDisk) {
+    const platform = classifyPlatform(name)
+    if (platform === 'other') continue
+    kept.push({
+      id: `dl-${crypto.randomBytes(6).toString('hex')}`,
+      platform,
+      fileName: name,
+      url: `/downloads/${name}`,
+      version: parseFileVersion(name),
+      versionCode: parseFileCode(name),
+      os: parseOsHint(name),
+      notes: '',
+      enabled: true,
+      size: st.size,
+      mtime: st.mtime,
+      createdAt: Date.now(),
+    })
+    dirty = true
+  }
+
+  if (dirty) writeJson(DOWNLOADS_FILE, kept)
+  return kept
+}
+
+function saveDownloads(list) {
+  writeJson(DOWNLOADS_FILE, Array.isArray(list) ? list : [])
+}
+
+function publicDownloads() {
+  return reconcileDownloads()
+    .filter((d) => d.enabled !== false)
+    .map(({ id, platform, fileName, url, version, os, notes, size, mtime }) => ({
+      id, platform, fileName, url, version, os, notes: notes || '', size, mtime,
+    }))
 }
 
 // ---------- 鉴权：无状态 HMAC 会话令牌（进程重启不失效），登录失败限流 ----------
@@ -258,6 +396,8 @@ const publicView = (config) => ({
   android: config.android,
   ios: config.ios,
   web: config.web,
+  // 首页下载区自动接线的唯一来源：注册表 + 磁盘对账后的实时元信息
+  downloads: publicDownloads(),
 })
 
 // ---------- 路由 ----------
@@ -340,7 +480,7 @@ async function handleApi(req, res, url) {
   }
 
   if (p === '/relay/admin/api/config' && req.method === 'GET') {
-    send(res, 200, { config: loadConfig(), updates: loadUpdates() })
+    send(res, 200, { config: loadConfig(), updates: loadUpdates(), downloads: reconcileDownloads() })
     return
   }
 
@@ -466,6 +606,159 @@ async function handleApi(req, res, url) {
       writeJson(CONFIG_FILE, config)
     }
     send(res, 200, { ok: true })
+    return
+  }
+
+  // ---------- 下载文件管理（跨平台安装包：上传/改名/启停/设当前/删除） ----------
+  if (p === '/relay/admin/api/downloads' && req.method === 'GET') {
+    send(res, 200, { downloads: reconcileDownloads() })
+    return
+  }
+
+  if (p === '/relay/admin/api/downloads/upload' && req.method === 'POST') {
+    const fileName = String(url.searchParams.get('fileName') || '').trim()
+    const notes = String(url.searchParams.get('notes') || '').slice(0, 500)
+    if (!safeFileName(fileName) || !INSTALLER_EXT.test(fileName)) {
+      send(res, 400, { error: '文件名不合法，或不是支持的安装包（apk/exe/msi/dmg/AppImage/deb）' })
+      return
+    }
+    fs.mkdirSync(DOWNLOADS_DIR, { recursive: true })
+    const tmp = path.join(DOWNLOADS_DIR, `${fileName}.uploading`)
+    const out = fs.createWriteStream(tmp)
+    let size = 0
+    try {
+      await new Promise((resolve, reject) => {
+        req.on('data', (c) => {
+          size += c.length
+          if (size > MAX_UPLOAD) { reject(new Error('安装包超过 512MB 上限')); req.destroy(); return }
+          out.write(c)
+        })
+        req.on('end', () => out.end(resolve))
+        req.on('error', reject)
+        out.on('error', reject)
+      })
+      if (size < 1024) throw new Error('文件为空或过小')
+      fs.renameSync(tmp, path.join(DOWNLOADS_DIR, fileName))
+    } catch (e) {
+      out.destroy()
+      try { fs.unlinkSync(tmp) } catch { /* 清理失败无害 */ }
+      send(res, 400, { error: (e && e.message) || '上传失败' })
+      return
+    }
+    // 登记/更新注册表（同名覆盖）；大小日期由对账按磁盘刷新
+    const list = reconcileDownloads().filter((d) => d.fileName !== fileName)
+    const meta = fileMeta(path.join(DOWNLOADS_DIR, fileName)) || { size, mtime: Date.now() }
+    const entry = {
+      id: `dl-${crypto.randomBytes(6).toString('hex')}`,
+      platform: classifyPlatform(fileName),
+      fileName,
+      url: `/downloads/${fileName}`,
+      version: parseFileVersion(fileName),
+      versionCode: parseFileCode(fileName),
+      os: parseOsHint(fileName),
+      notes,
+      enabled: true,
+      size: meta.size,
+      mtime: meta.mtime,
+      createdAt: Date.now(),
+    }
+    list.unshift(entry)
+    saveDownloads(list)
+    // Android APK：与既有发版流对齐，构建号不低于当前版本则自动设为当前
+    if (entry.platform === 'android' && entry.versionCode >= loadConfig().android.versionCode) {
+      const config = loadConfig()
+      config.android = {
+        versionName: entry.version || config.android.versionName,
+        versionCode: entry.versionCode || config.android.versionCode,
+        notes: notes || config.android.notes,
+        apkUrl: entry.url,
+        minVersionCode: config.android.minVersionCode,
+      }
+      writeJson(CONFIG_FILE, config)
+    }
+    send(res, 200, { entry, downloads: reconcileDownloads() })
+    return
+  }
+
+  const dlPatch = p.match(/^\/relay\/admin\/api\/downloads\/([\w-]+)$/)
+  if (dlPatch && req.method === 'POST') {
+    const list = reconcileDownloads()
+    const idx = list.findIndex((d) => d.id === dlPatch[1])
+    if (idx < 0) { send(res, 404, { error: '下载条目不存在' }); return }
+    const body = await readJsonBody(req)
+    const cur = list[idx]
+    // 改名：文件与登记同步改，路径恒为 /downloads/<fileName>（域名不写死）
+    if (typeof body.fileName === 'string' && body.fileName.trim() && body.fileName.trim() !== cur.fileName) {
+      const nextName = body.fileName.trim()
+      if (!safeFileName(nextName) || !INSTALLER_EXT.test(nextName)) {
+        send(res, 400, { error: '文件名不合法，或不是支持的安装包扩展名' })
+        return
+      }
+      if (list.some((d) => d.fileName === nextName && d.id !== cur.id)) {
+        send(res, 400, { error: '已存在同名文件' })
+        return
+      }
+      try {
+        fs.renameSync(path.join(DOWNLOADS_DIR, cur.fileName), path.join(DOWNLOADS_DIR, nextName))
+      } catch (e) {
+        send(res, 400, { error: `改名失败：${(e && e.message) || '未知错误'}` })
+        return
+      }
+      list[idx] = {
+        ...cur,
+        fileName: nextName,
+        url: `/downloads/${nextName}`,
+        platform: classifyPlatform(nextName),
+        version: parseFileVersion(nextName) || cur.version,
+        os: parseOsHint(nextName) || cur.os,
+      }
+    }
+    if (typeof body.notes === 'string') list[idx].notes = body.notes.slice(0, 500)
+    if (typeof body.enabled === 'boolean') list[idx].enabled = body.enabled
+    saveDownloads(list)
+    send(res, 200, { entry: list[idx], downloads: reconcileDownloads() })
+    return
+  }
+
+  const dlPromote = p.match(/^\/relay\/admin\/api\/downloads\/([\w-]+)\/promote$/)
+  if (dlPromote && req.method === 'POST') {
+    const list = reconcileDownloads()
+    const entry = list.find((d) => d.id === dlPromote[1])
+    if (!entry) { send(res, 404, { error: '下载条目不存在' }); return }
+    entry.enabled = true
+    // Android：写入 config.android 作为客户端检查更新的当前版本（与发版 promote 同口径）
+    if (entry.platform === 'android') {
+      const config = loadConfig()
+      config.android = {
+        versionName: entry.version || config.android.versionName,
+        versionCode: entry.versionCode || config.android.versionCode,
+        notes: entry.notes || config.android.notes,
+        apkUrl: entry.url,
+        minVersionCode: config.android.minVersionCode,
+      }
+      writeJson(CONFIG_FILE, config)
+    }
+    saveDownloads(list)
+    send(res, 200, { entry, config: loadConfig(), downloads: reconcileDownloads() })
+    return
+  }
+
+  const dlDel = p.match(/^\/relay\/admin\/api\/downloads\/([\w-]+)$/)
+  if (dlDel && req.method === 'DELETE') {
+    const list = reconcileDownloads()
+    const entry = list.find((d) => d.id === dlDel[1])
+    if (!entry) { send(res, 404, { error: '下载条目不存在' }); return }
+    try { fs.unlinkSync(path.join(DOWNLOADS_DIR, entry.fileName)) } catch { /* 已不在则忽略 */ }
+    saveDownloads(list.filter((d) => d.id !== entry.id))
+    // 同步清理发版记录里的死链，与「删除版本」行为一致
+    const updates = loadUpdates().filter((u) => u.file !== entry.fileName)
+    if (updates.length !== loadUpdates().length) writeJson(UPDATES_FILE, updates)
+    const config = loadConfig()
+    if (config.android.apkUrl === entry.url) {
+      config.android = { ...config.android, apkUrl: '' }
+      writeJson(CONFIG_FILE, config)
+    }
+    send(res, 200, { ok: true, downloads: reconcileDownloads() })
     return
   }
 

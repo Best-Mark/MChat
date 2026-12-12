@@ -1,10 +1,25 @@
 /** 站点配置（管理后台 /relay/admin 维护）：公告、自定义参数、各端版本与安装包地址。域名一律动态推导，不写死。 */
+export type DownloadItem = {
+  id: string
+  platform: 'android' | 'desktop' | 'ios' | string
+  fileName: string
+  url: string
+  version?: string
+  os?: string
+  notes?: string
+  size?: number
+  mtime?: number
+  enabled?: boolean
+}
+
 export type SiteConfig = {
   announcement?: string
   params?: Record<string, string>
   android?: { versionName?: string; versionCode?: number; apkUrl?: string; notes?: string; minVersionCode?: number }
   ios?: { url?: string }
   web?: { version?: string; notes?: string }
+  /** 管理后台登记 + downloads/ 目录自动发现的安装包（首页下载区自动接线） */
+  downloads?: DownloadItem[]
 }
 
 /** 当前 Web 端版本号（与 apps/web/package.json 的 version 保持同步） */
@@ -55,6 +70,24 @@ export function fmtBytes(n: number): string {
   if (n >= 1048576) return `${(n / 1048576).toFixed(1)} MB`
   if (n >= 1024) return `${(n / 1024).toFixed(0)} KB`
   return `${n} B`
+}
+
+/** 文件日期（下载区展示自动解析的修改时间） */
+export function fmtDate(ts?: number): string {
+  if (!ts) return ''
+  const d = new Date(ts)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+/** 桌面安装包 → 按钮标签（文件名/扩展名自动识别，无需手填） */
+export function osLabelOf(item: { os?: string; fileName?: string }): string {
+  const os = (item.os || '').toLowerCase()
+  const f = (item.fileName || '').toLowerCase()
+  if (os === 'windows' || /\.(exe|msi)$/.test(f) || f.includes('win')) return 'Windows'
+  if (os === 'macos' || f.endsWith('.dmg') || f.includes('mac')) return 'macOS'
+  if (os === 'linux' || /\.(appimage|deb)$/.test(f) || f.includes('linux')) return 'Linux'
+  return '下载'
 }
 
 /**

@@ -163,6 +163,30 @@
     </div>
 
     <div class="card">
+      <h2>下载文件管理</h2>
+      <p class="hint" style="margin:0 0 12px">
+        管理首页下载区的全部安装包（APK / Windows / macOS / Linux）。
+        大小、日期等信息按磁盘文件自动解析；<b>手动 scp 上传到 downloads/ 的文件也会自动出现在这里</b>。
+      </p>
+      <label>上传安装包（.apk / .exe / .msi / .dmg / .AppImage / .deb）</label>
+      <div id="dlPick" class="file-pick">点击选择安装包文件</div>
+      <input id="dlInput" type="file" accept=".apk,.exe,.msi,.dmg,.AppImage,.deb" style="display:none" />
+      <label>备注（可选，显示在首页副标题）</label>
+      <input id="dlNotes" placeholder="例如：Windows 一键安装包" />
+      <div class="progress" id="dlProgressWrap" style="display:none"><i id="dlProgress"></i></div>
+      <div class="hint" id="dlProgressText" style="display:none">准备上传…</div>
+      <div class="actions">
+        <button class="primary" id="dlUploadBtn">上传并发布</button>
+        <button id="cancelDl" style="display:none">取消</button>
+      </div>
+      <table style="margin-top:16px">
+        <thead><tr><th>文件名</th><th>平台</th><th>版本</th><th>大小</th><th>日期</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody id="downloadsBody"></tbody>
+      </table>
+      <p class="hint">改名会同步改服务器文件名，首页下载路径自动跟随；删除会同时移除磁盘文件。</p>
+    </div>
+
+    <div class="card">
       <h2>项目同步更新</h2>
       <p class="hint" style="margin:0 0 12px">在服务器上执行部署流水线：拉取 GitHub 更新 → 安装依赖 → 构建 H5 → 发布到站点并重启 relay。无更新时自动跳过。</p>
       <div class="actions" style="margin-top:0">
@@ -568,11 +592,181 @@
     }
   }
 
+  // ---------- 下载文件管理 ----------
+  var dlFile = null
+  var dlXhr = null
+
+  function platLabel(p) {
+    if (p === 'android') return 'Android'
+    if (p === 'desktop') return '桌面'
+    return p || '其他'
+  }
+
+  function renderDownloads(list, config) {
+    var body = $('downloadsBody')
+    if (!list || !list.length) {
+      body.innerHTML = '<tr><td colspan="7" class="muted">暂无安装包。上传文件，或把文件放进服务器 downloads/ 目录后自动出现。</td></tr>'
+      return
+    }
+    body.innerHTML = ''
+    for (var i = 0; i < list.length; i++) {
+      (function (d) {
+        var isCur = config && config.android && d.platform === 'android' && config.android.apkUrl === d.url
+        var tr = document.createElement('tr')
+        tr.innerHTML =
+          '<td class="mono">' + d.fileName + '</td>' +
+          '<td>' + platLabel(d.platform) + (d.os ? ' · ' + d.os : '') + '</td>' +
+          '<td>' + (d.version || '—') + '</td>' +
+          '<td>' + fmtSize(d.size || 0) + '</td>' +
+          '<td>' + fmtTime(d.mtime || d.createdAt || Date.now()) + '</td>' +
+          '<td>' + (d.enabled === false
+            ? '<span class="tag">已隐藏</span>'
+            : (isCur ? '<span class="tag cur">当前版本</span>' : '<span class="tag cur">已上架</span>')) + '</td>' +
+          '<td></td>'
+        var cell = tr.children[6]
+
+        var btnRen = document.createElement('button')
+        btnRen.textContent = '改名'
+        btnRen.addEventListener('click', function () {
+          var next = prompt('输入新文件名（含扩展名）', d.fileName)
+          if (next == null) return
+          next = next.trim()
+          if (!next || next === d.fileName) return
+          api('POST', '/downloads/' + d.id, { fileName: next }).then(function () {
+            toast('已改名，首页下载路径已跟随', 'ok')
+            refresh()
+          }).catch(function (e) { toast(e.message, 'err') })
+        })
+        cell.appendChild(btnRen)
+        cell.appendChild(document.createTextNode(' '))
+
+        var btnNote = document.createElement('button')
+        btnNote.textContent = '备注'
+        btnNote.addEventListener('click', function () {
+          var next = prompt('首页副标题备注（留空清除）', d.notes || '')
+          if (next == null) return
+          api('POST', '/downloads/' + d.id, { notes: next.trim() }).then(function () {
+            toast('备注已保存', 'ok')
+            refresh()
+          }).catch(function (e) { toast(e.message, 'err') })
+        })
+        cell.appendChild(btnNote)
+        cell.appendChild(document.createTextNode(' '))
+
+        var btnTog = document.createElement('button')
+        btnTog.textContent = d.enabled === false ? '上架' : '隐藏'
+        btnTog.addEventListener('click', function () {
+          api('POST', '/downloads/' + d.id, { enabled: d.enabled === false }).then(function () {
+            toast(d.enabled === false ? '已上架' : '已从首页隐藏', 'ok')
+            refresh()
+          }).catch(function (e) { toast(e.message, 'err') })
+        })
+        cell.appendChild(btnTog)
+        cell.appendChild(document.createTextNode(' '))
+
+        if (d.platform === 'android' && !isCur) {
+          var btnCur = document.createElement('button')
+          btnCur.textContent = '设为当前'
+          btnCur.addEventListener('click', function () {
+            api('POST', '/downloads/' + d.id + '/promote').then(function (data) {
+              toast('已设为 Android 当前版本', 'ok')
+              if (data.config) fillConfig(data.config)
+              refresh()
+            }).catch(function (e) { toast(e.message, 'err') })
+          })
+          cell.appendChild(btnCur)
+          cell.appendChild(document.createTextNode(' '))
+        }
+
+        var btnDel = document.createElement('button')
+        btnDel.className = 'danger'
+        btnDel.textContent = '删除'
+        btnDel.addEventListener('click', function () {
+          if (!confirm('确认删除 ' + d.fileName + '？文件会从服务器磁盘移除。')) return
+          api('DELETE', '/downloads/' + d.id).then(function () {
+            toast('已删除', 'ok')
+            refresh()
+          }).catch(function (e) { toast(e.message, 'err') })
+        })
+        cell.appendChild(btnDel)
+        body.appendChild(tr)
+      })(list[i])
+    }
+  }
+
+  $('dlPick').addEventListener('click', function () { $('dlInput').click() })
+  $('dlInput').addEventListener('change', function () {
+    dlFile = this.files && this.files[0] ? this.files[0] : null
+    if (dlFile) {
+      $('dlPick').className = 'file-pick has'
+      $('dlPick').textContent = dlFile.name + '（' + fmtSize(dlFile.size) + '）'
+    } else {
+      $('dlPick').className = 'file-pick'
+      $('dlPick').textContent = '点击选择安装包文件'
+    }
+  })
+  $('cancelDl').addEventListener('click', function () {
+    if (dlXhr) { dlXhr.abort(); dlXhr = null }
+  })
+  $('dlUploadBtn').addEventListener('click', function () {
+    if (!dlFile) { toast('请选择安装包文件', 'err'); return }
+    if (!/\.(apk|exe|msi|dmg|AppImage|deb)$/i.test(dlFile.name)) {
+      toast('仅支持 apk / exe / msi / dmg / AppImage / deb', 'err')
+      return
+    }
+    var qs = '?fileName=' + encodeURIComponent(dlFile.name) + '&notes=' + encodeURIComponent($('dlNotes').value.trim())
+    dlXhr = new XMLHttpRequest()
+    dlXhr.open('POST', API + '/downloads/upload' + qs)
+    dlXhr.setRequestHeader('Authorization', 'Bearer ' + token)
+    dlXhr.upload.onprogress = function (e) {
+      if (!e.lengthComputable) return
+      var pct = Math.round(e.loaded / e.total * 100)
+      $('dlProgress').style.width = pct + '%'
+      $('dlProgressText').textContent = '上传中 ' + pct + '%（' + fmtSize(e.loaded) + ' / ' + fmtSize(e.total) + '）'
+    }
+    dlXhr.onload = function () {
+      var status = this.status
+      var data = {}
+      try { data = JSON.parse(this.responseText || '{}') } catch { /* 保持空对象 */ }
+      dlXhr = null
+      setDlUi(false)
+      if (status >= 200 && status < 300) {
+        toast('已上传并发布', 'ok')
+        dlFile = null
+        $('dlPick').className = 'file-pick'
+        $('dlPick').textContent = '点击选择安装包文件'
+        $('dlInput').value = ''
+        $('dlNotes').value = ''
+        if (data.config) fillConfig(data.config)
+        refresh()
+      } else if (status !== 0) {
+        if (status === 401) { showLogin(); return }
+        toast(data.error || ('上传失败 ' + status), 'err')
+      }
+    }
+    dlXhr.onerror = function () { dlXhr = null; setDlUi(false); toast('网络错误，上传失败', 'err') }
+    dlXhr.onabort = function () { dlXhr = null; setDlUi(false); toast('已取消上传', '') }
+    setDlUi(true)
+    dlXhr.send(dlFile)
+  })
+
+  function setDlUi(uploading) {
+    $('dlUploadBtn').disabled = uploading
+    $('cancelDl').style.display = uploading ? '' : 'none'
+    $('dlProgressWrap').style.display = uploading ? '' : 'none'
+    $('dlProgressText').style.display = uploading ? '' : 'none'
+    if (uploading) {
+      $('dlProgress').style.width = '0%'
+      $('dlProgressText').textContent = '准备上传…'
+    }
+  }
+
   // ---------- 刷新 ----------
   function refresh() {
     api('GET', '/config').then(function (data) {
       fillConfig(data.config)
       renderUpdates(data.updates || [], data.config)
+      renderDownloads(data.downloads || [], data.config)
     }).catch(function (e) { toast(e.message, 'err') })
   }
 
