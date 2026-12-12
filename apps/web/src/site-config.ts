@@ -1,3 +1,4 @@
+import { t } from './i18n'
 /** 站点配置（管理后台 /relay/admin 维护）：公告、自定义参数、各端版本与安装包地址。域名一律动态推导，不写死。 */
 export type DownloadItem = {
   id: string
@@ -44,10 +45,10 @@ export async function fetchSiteConfig(): Promise<SiteConfig> {
   const timer = setTimeout(() => ctrl.abort(), 10000)
   try {
     const res = await fetch(siteConfigUrl(), { signal: ctrl.signal, cache: 'no-store' })
-    if (!res.ok) throw new Error(`配置服务返回 ${res.status}`)
+    if (!res.ok) throw new Error(t('配置服务返回 {status}', { status: res.status }))
     return (await res.json()) as SiteConfig
   } catch (e) {
-    if ((e as Error).name === 'AbortError') throw new Error('连接超时，请重试')
+    if ((e as Error).name === 'AbortError') throw new Error(t('连接超时，请重试'))
     throw e
   } finally {
     clearTimeout(timer)
@@ -87,7 +88,7 @@ export function osLabelOf(item: { os?: string; fileName?: string }): string {
   if (os === 'windows' || /\.(exe|msi)$/.test(f) || f.includes('win')) return 'Windows'
   if (os === 'macos' || f.endsWith('.dmg') || f.includes('mac')) return 'macOS'
   if (os === 'linux' || /\.(appimage|deb)$/.test(f) || f.includes('linux')) return 'Linux'
-  return '下载'
+  return t('下载')
 }
 
 /**
@@ -100,7 +101,7 @@ export async function downloadWithProgress(
   signal?: AbortSignal,
 ): Promise<void> {
   const res = await fetch(url, { signal })
-  if (!res.ok) throw new Error(`下载失败（${res.status}）`)
+  if (!res.ok) throw new Error(t('下载失败（{status}）', { status: res.status }))
   const total = Number(res.headers.get('content-length') || 0) || null
 
   let blob: Blob

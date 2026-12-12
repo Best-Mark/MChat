@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import jsQR from 'jsqr'
+import { t } from '../i18n'
 
 /**
  * 二维码扫描：摄像头 + jsQR 本地解码；无摄像头/拒绝授权时用「粘贴码内容」兜底。
@@ -8,18 +9,18 @@ import jsQR from 'jsqr'
  */
 const COPY = {
   xfer: {
-    title: '扫描新设备的配对码',
-    camErr: '无法打开摄像头。请改用下方粘贴配对码内容。',
-    pasteLabel: '或粘贴对方的配对码内容',
+    title: t('扫描新设备的配对码'),
+    camErr: t('无法打开摄像头。请改用下方粘贴配对码内容。'),
+    pasteLabel: t('或粘贴对方的配对码内容'),
     pastePlaceholder: '{"app":"nexuschat",…}',
-    pasteBtn: '识别配对码',
+    pasteBtn: t('识别配对码'),
   },
   contact: {
-    title: '扫描对方的公钥名片',
-    camErr: '无法打开摄像头。请改用下方粘贴二维码内容。',
-    pasteLabel: '或粘贴对方二维码的内容',
-    pastePlaceholder: 'did:key:0x… 或 {…}',
-    pasteBtn: '识别二维码',
+    title: t('扫描对方的公钥名片'),
+    camErr: t('无法打开摄像头。请改用下方粘贴二维码内容。'),
+    pasteLabel: t('或粘贴对方二维码的内容'),
+    pastePlaceholder: t('did:key:0x… 或 {…}'),
+    pasteBtn: t('识别二维码'),
   },
 } as const
 
@@ -70,7 +71,7 @@ export function QrScanner({ context = 'xfer', onResult, onClose }: {
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
         if (stopped) {
-          stream.getTracks().forEach((t) => t.stop())
+          stream.getTracks().forEach((trk) => trk.stop())
           return
         }
         const video = videoRef.current
@@ -86,7 +87,7 @@ export function QrScanner({ context = 'xfer', onResult, onClose }: {
     return () => {
       stopped = true
       if (timer) window.clearTimeout(timer)
-      stream?.getTracks().forEach((t) => t.stop())
+      stream?.getTracks().forEach((trk) => trk.stop())
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -108,7 +109,7 @@ export function QrScanner({ context = 'xfer', onResult, onClose }: {
         <div style={{ height: 12 }} />
         <button className="btn primary" disabled={!manual.trim()} onClick={() => onResultRef.current(manual.trim())}>{copy.pasteBtn}</button>
         <div style={{ height: 8 }} />
-        <button className="btn" onClick={onClose}>取消</button>
+        <button className="btn" onClick={onClose}>{t('取消')}</button>
       </div>
     </div>
   )

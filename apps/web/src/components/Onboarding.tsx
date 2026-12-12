@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { passwordStrengthError } from '@nexuschat/core/applock'
 import { createIdentity, identityFromMnemonic, type IdentityMaterial } from '@nexuschat/core/identity'
+import { t } from '../i18n'
 
 type Step = 'welcome' | 'create' | 'import' | 'lock'
 
@@ -42,7 +43,7 @@ export function Onboarding({ onReady, onBack }: {
     if (!identity || busy) return
     const strengthError = passwordStrengthError(lockPw1)
     if (strengthError) { setError(strengthError); return }
-    if (lockPw1 !== lockPw2) { setError('两次输入的密码不一致'); return }
+    if (lockPw1 !== lockPw2) { setError(t('两次输入的密码不一致')); return }
     setError('')
     setBusy(true)
     try {
@@ -50,7 +51,7 @@ export function Onboarding({ onReady, onBack }: {
       await new Promise((resolve) => { setTimeout(resolve, 30) })
       await onReady(identity, { password: lockPw1 })
     } catch (e) {
-      setError((e as Error).message || '设置失败，请重试')
+      setError((e as Error).message || t('设置失败，请重试'))
     } finally {
       setBusy(false)
     }
@@ -60,26 +61,25 @@ export function Onboarding({ onReady, onBack }: {
     return (
       <div className="content">
         {onBack && (
-          <button className="btn slim" style={{ width: 'auto', marginBottom: 8 }} onClick={onBack}>← 返回项目主页</button>
+          <button className="btn slim" style={{ width: 'auto', marginBottom: 8 }} onClick={onBack}>{t('← 返回项目主页')}</button>
         )}
         <div className="hero">
-          <span className="chip">◆ 无服务器 · 密钥即身份</span>
+          <span className="chip">{t('◆ 无服务器 · 密钥即身份')}</span>
           <h1>NexusChat</h1>
-          <p>没有账号，没有云端，没有历史同步。
-            你的助记词就是身份，聊天记录只属于这台设备。</p>
+          <p>{t('没有账号，没有云端，没有历史同步。你的助记词就是身份，聊天记录只属于这台设备。')}</p>
         </div>
         <div className="card accent">
           <div className="stat-grid">
-            <div className="stat"><b>0</b><span>中心服务器</span></div>
-            <div className="stat"><b>P2P</b><span>密文直连</span></div>
-            <div className="stat"><b>焚</b><span>退出即销毁</span></div>
+            <div className="stat"><b>0</b><span>{t('中心服务器')}</span></div>
+            <div className="stat"><b>P2P</b><span>{t('密文直连')}</span></div>
+            <div className="stat"><b>{t('焚')}</b><span>{t('退出即销毁')}</span></div>
           </div>
         </div>
-        <button className="btn primary" onClick={generate}>创建全新身份</button>
+        <button className="btn primary" onClick={generate}>{t('创建全新身份')}</button>
         <div style={{ height: 12 }} />
-        <button className="btn" onClick={() => setStep('import')}>导入助记词恢复身份</button>
+        <button className="btn" onClick={() => setStep('import')}>{t('导入助记词恢复身份')}</button>
         <p className="muted small" style={{ lineHeight: 1.7, marginTop: 20 }}>
-          首次使用请妥善抄写助记词。丢失助记词将永久无法恢复身份，也没有任何机构可以帮你找回。
+          {t('首次使用请妥善抄写助记词。丢失助记词将永久无法恢复身份，也没有任何机构可以帮你找回。')}
         </p>
       </div>
     )
@@ -89,9 +89,9 @@ export function Onboarding({ onReady, onBack }: {
     return (
       <div className="content">
         <div className="hero">
-          <span className="chip warn">请离线抄写 · 仅显示这一次</span>
-          <h1 style={{ fontSize: 24 }}>你的身份助记词</h1>
-          <p>按顺序抄写全部 12 个单词。任何人拿到它都能冒充你。</p>
+          <span className="chip warn">{t('请离线抄写 · 仅显示这一次')}</span>
+          <h1 style={{ fontSize: 24 }}>{t('你的身份助记词')}</h1>
+          <p>{t('按顺序抄写全部 12 个单词。任何人拿到它都能冒充你。')}</p>
         </div>
         <div className="card">
           <div className="word-grid">
@@ -100,11 +100,11 @@ export function Onboarding({ onReady, onBack }: {
             ))}
           </div>
           <div className="warn-box">
-            警告：退出登录后本机聊天记录会被永久销毁；若同时丢失助记词，联系人与身份将无法恢复。
+            {t('警告：退出登录后本机聊天记录会被永久销毁；若同时丢失助记词，联系人与身份将无法恢复。')}
           </div>
           <label className="row" style={{ marginTop: 16, cursor: 'pointer', color: 'var(--text)' }}>
             <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
-            <span>我已抄写并安全保存助记词</span>
+            <span>{t('我已抄写并安全保存助记词')}</span>
           </label>
         </div>
         {error && <p className="small" style={{ color: 'var(--danger)' }}>{error}</p>}
@@ -112,9 +112,9 @@ export function Onboarding({ onReady, onBack }: {
           className="btn primary"
           disabled={!saved || !pending.current}
           onClick={() => setStep('lock')}
-        >下一步 · 设置本地密码</button>
+        >{t('下一步 · 设置本地密码')}</button>
         <div style={{ height: 10 }} />
-        <button className="btn" onClick={() => setStep('welcome')}>返回</button>
+        <button className="btn" onClick={() => setStep('welcome')}>{t('返回')}</button>
       </div>
     )
   }
@@ -124,23 +124,23 @@ export function Onboarding({ onReady, onBack }: {
     return (
       <div className="content">
         <div className="hero">
-          <span className="chip">只保存在这台设备上</span>
-          <h1 style={{ fontSize: 24 }}>设置本地密码</h1>
-          <p>用于打开 App 时快速解锁，只保存在这台设备上，不能替代助记词身份，换设备后需重新设置。</p>
+          <span className="chip">{t('只保存在这台设备上')}</span>
+          <h1 style={{ fontSize: 24 }}>{t('设置本地密码')}</h1>
+          <p>{t('用于打开 App 时快速解锁，只保存在这台设备上，不能替代助记词身份，换设备后需重新设置。')}</p>
         </div>
         <div className="card">
-          <label>本地密码（至少 8 位，含字母 / 数字 / 符号至少两类）</label>
-          <input className="field" type="password" value={lockPw1} onChange={(e) => setLockPw1(e.target.value)} placeholder="至少 8 位，含两类字符" autoComplete="new-password" />
+          <label>{t('本地密码（至少 8 位，含字母 / 数字 / 符号至少两类）')}</label>
+          <input className="field" type="password" value={lockPw1} onChange={(e) => setLockPw1(e.target.value)} placeholder={t('至少 8 位，含两类字符')} autoComplete="new-password" />
           {pwErr && <p className="small" style={{ color: 'var(--danger)', marginTop: 8 }}>{pwErr}</p>}
-          <label>确认密码</label>
-          <input className="field" type="password" value={lockPw2} onChange={(e) => setLockPw2(e.target.value)} placeholder="再输入一次" autoComplete="new-password" />
+          <label>{t('确认密码')}</label>
+          <input className="field" type="password" value={lockPw2} onChange={(e) => setLockPw2(e.target.value)} placeholder={t('再输入一次')} autoComplete="new-password" />
           {error && <p className="small" style={{ color: 'var(--danger)', marginTop: 10 }}>{error}</p>}
         </div>
         <button className="btn primary" disabled={busy} onClick={() => void submitLock()}>
-          {busy ? '正在设置，请稍候…' : '设置并进入 NexusChat'}
+          {busy ? t('正在设置，请稍候…') : t('设置并进入 NexusChat')}
         </button>
         <p className="muted small" style={{ lineHeight: 1.7, marginTop: 16 }}>
-          忘记本地密码时，可用助记词重新导入身份；本地密码可在「我的 → 本地密码锁」中修改。
+          {t('忘记本地密码时，可用助记词重新导入身份；本地密码可在「我的 → 本地密码锁」中修改。')}
         </p>
       </div>
     )
@@ -149,18 +149,18 @@ export function Onboarding({ onReady, onBack }: {
   return (
     <div className="content">
       <div className="hero">
-        <span className="chip">恢复身份</span>
-        <h1 style={{ fontSize: 24 }}>导入助记词</h1>
-        <p>输入 12 或 24 个单词，用空格分隔。恢复身份不会恢复任何聊天记录。</p>
+        <span className="chip">{t('恢复身份')}</span>
+        <h1 style={{ fontSize: 24 }}>{t('导入助记词')}</h1>
+        <p>{t('输入 12 或 24 个单词，用空格分隔。恢复身份不会恢复任何聊天记录。')}</p>
       </div>
       <div className="card">
-        <label>助记词</label>
-        <textarea className="field mono" value={importText} onChange={(e) => setImportText(e.target.value)} placeholder="例如：orbit witness cobalt …" />
+        <label>{t('助记词')}</label>
+        <textarea className="field mono" value={importText} onChange={(e) => setImportText(e.target.value)} placeholder={t('例如：orbit witness cobalt …')} />
         {error && <p className="small" style={{ color: 'var(--danger)' }}>{error}</p>}
       </div>
-      <button className="btn primary" onClick={restore}>下一步 · 设置本地密码</button>
+      <button className="btn primary" onClick={restore}>{t('下一步 · 设置本地密码')}</button>
       <div style={{ height: 10 }} />
-      <button className="btn" onClick={() => setStep('welcome')}>返回</button>
+      <button className="btn" onClick={() => setStep('welcome')}>{t('返回')}</button>
     </div>
   )
 }
