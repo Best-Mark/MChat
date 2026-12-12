@@ -20,9 +20,9 @@ function downloadSubline(item: DownloadItem | null, fallbackNote: string): strin
 }
 
 /**
- * 项目主页（白皮书式）：陈述项目理念、技术基础与技术路线。
- * 文案口径：正向说明项目是什么、由什么构成、走向何方；
- * 隐私与安全为唯一初衷，社区共建，为生态扩展（含数字货币等主流场景）留好位置。
+ * 项目主页（白皮书式）：陈述项目精神、技术基础与技术路线。
+ * 文案口径：宏大叙事——精神力驱动、数字隐私、人类文明；不写「我们」式主观口吻，
+ * 以宣言体陈述项目是什么、守护什么、走向何方。
  */
 export function Landing({ onEnter }: { onEnter: () => void }) {
   const [cfg, setCfg] = useState<SiteConfig | null>(null)
@@ -81,11 +81,12 @@ export function Landing({ onEnter }: { onEnter: () => void }) {
         </div>
 
         <div className="landing-hero hero">
-          <span className="chip">◆ 保护隐私与安全，是这个项目的全部初衷</span>
+          <span className="chip">◆ 精神力驱动 · 数字隐私 · 人类文明</span>
           <h1>为所有人而造的<br />私密通讯</h1>
           <p className="landing-lead">
             NexusChat 是一个去中心化的加密通讯项目：助记词就是身份，消息端到端加密并附带防篡改签名，
-            聊天记录只存在于你自己的设备上。通讯自由由密码学守护，数据主权归还每一个人。
+            聊天记录只存在于你自己的设备上。数字隐私是人的尊严在数字时代的延伸，
+            通讯自由由密码学守护，数据主权归还每一个人。
           </p>
           <div className="landing-actions">
             <button className="btn primary" onClick={enterWeb}>进入 Web 版</button>
@@ -94,10 +95,11 @@ export function Landing({ onEnter }: { onEnter: () => void }) {
         </div>
 
         <div className="landing-section">
-          <h2>项目理念</h2>
+          <h2>项目精神</h2>
           <p className="sub">
-            通讯是基本权利，隐私是人的尊严。NexusChat 把「真正保护人们的隐私与安全」当作唯一初衷——
-            一切设计都服务于让每个人的对话只属于对话双方；用最克制的方式对待数据，用坚实的密码学保障自由。
+            精神力驱动，数字隐私为纲。通讯自由是人类文明的古老理想，数字时代守护它的不是承诺，而是密码学。
+            NexusChat 不为商业、不为流量，只为让每一段对话只属于对话双方——
+            数字隐私不是一项功能，而是人的尊严在数字世界的延伸。
           </p>
         </div>
 
@@ -135,7 +137,7 @@ export function Landing({ onEnter }: { onEnter: () => void }) {
         </div>
 
         <div className="landing-section">
-          <h2>我们的原则</h2>
+          <h2>恒久原则</h2>
           <p className="sub">这些原则写进项目骨架，任何时候都不会改变。</p>
           <div className="landing-grid">
             <div className="card accent">
@@ -147,12 +149,12 @@ export function Landing({ onEnter }: { onEnter: () => void }) {
               <p className="muted small">干净专注的通讯空间，注意力完全属于对话本身。</p>
             </div>
             <div className="card accent">
-              <div className="title-line">独立运营</div>
-              <p className="muted small">非商业独立运营，由社区共识驱动，只为使用者负责。</p>
+              <div className="title-line">精神力驱动</div>
+              <p className="muted small">非商业运营，不为流量所动，由社区共识与人类共同利益守护。</p>
             </div>
             <div className="card accent">
               <div className="title-line">面向长久</div>
-              <p className="muted small">架构持续精简，只保留经得起时间检验的设计，与你一起长久走下去。</p>
+              <p className="muted small">架构持续精简，只保留经得起时间检验的设计，向漫长的时间负责。</p>
             </div>
           </div>
         </div>
@@ -160,8 +162,9 @@ export function Landing({ onEnter }: { onEnter: () => void }) {
         <div className="landing-section">
           <h2>社区 · 属于全人类的项目</h2>
           <p className="sub">
-            这是一个属于全人类的项目，理应由大家共同参与建设。无论你是开发者、设计师、译者还是普通用户，
-            都可以留下意见、提交代码、翻译文档。项目在 GitHub 上完全开放，用共识与时间浇灌它。
+            数字隐私属于全人类，这项工程也属于全人类。开发者、设计师、译者、每一位使用者，
+            都可以留下意见、提交代码、翻译文档。项目在 GitHub 上完全开放，
+            以共识与时间浇灌，为人类文明的数字未来留存一片私密空间。
           </p>
           <div className="landing-grid">
             <a className="card" href={`${REPO}/issues`} target="_blank" rel="noreferrer">
@@ -234,7 +237,7 @@ export function Landing({ onEnter }: { onEnter: () => void }) {
 
         <div className="landing-footer">
           NexusChat · 去中心化 · 端到端加密 · 密钥即身份 · 永久免费<br />
-          本项目以隐私与安全为初衷。不管多难，因为你在，所以它存在。
+          精神力驱动 · 守护数字时代的隐私与尊严。不管多难，因为你在，所以它存在。
         </div>
       </div>
     </div>
