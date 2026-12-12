@@ -1190,7 +1190,8 @@ export default function App() {
       </header>
 
       {activeChat ? (
-        <div className="content" ref={chatScroll}>
+        <>
+        <div className="content chat-content" ref={chatScroll}>
           <div className="messages">
             {messages.filter((m) => m.chatDid === activeChat.did).map((m, idx, arr) => {
               const day = dayLabel(m.ts)
@@ -1235,12 +1236,14 @@ export default function App() {
               <div className="card"><p className="muted small">{t('还没有消息。所有内容都只存在这台设备上，退出登录即永久销毁。')}</p></div>
             )}
           </div>
+        </div>
           {recording && (
             <div className="recording-bar">
               <span className="rec-dot" />
               <span className="small">{recCancel ? t('松开取消') : t('正在录音 {dur}', { dur: fmtVoice(recMs) })}</span>
             </div>
           )}
+          <div className="input-zone">
           {emojiOpen && inputMode === 'text' && (
             <div className="emoji-panel">
               {EMOJIS.map((e) => (
@@ -1291,7 +1294,8 @@ export default function App() {
               </button>
             )}
           </div>
-        </div>
+          </div>
+        </>
       ) : subView === 'backup' ? (
         <div className="content">
           <div className="card">
@@ -1617,14 +1621,17 @@ export default function App() {
         </div>
       )}
 
-      <nav className="tabbar">
-        {TABS.map((tb) => (
-          <button key={tb.id} className={`tab ${tab === tb.id && !activeChat && !subView ? 'active' : ''}`} onClick={() => { setActiveChat(null); setSubView(null); setTab(tb.id) }}>
-            <span className="ic">{tb.icon}</span><span>{tb.label}</span>
-            {tb.id === 'chats' && totalUnread > 0 && <span className="tab-badge">{totalUnread > 99 ? '99+' : totalUnread}</span>}
-          </button>
-        ))}
-      </nav>
+      {/* 会话窗口全屏沉浸：隐藏底部导航（返回 ‹ 回列表） */}
+      {!activeChat && (
+        <nav className="tabbar">
+          {TABS.map((tb) => (
+            <button key={tb.id} className={`tab ${tab === tb.id && !activeChat && !subView ? 'active' : ''}`} onClick={() => { setActiveChat(null); setSubView(null); setTab(tb.id) }}>
+              <span className="ic">{tb.icon}</span><span>{tb.label}</span>
+              {tb.id === 'chats' && totalUnread > 0 && <span className="tab-badge">{totalUnread > 99 ? '99+' : totalUnread}</span>}
+            </button>
+          ))}
+        </nav>
+      )}
 
       {sheet === 'profile' && (
         <div className="sheet-mask" onClick={() => setSheet(null)}>
