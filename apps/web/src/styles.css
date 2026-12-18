@@ -282,6 +282,12 @@ label { font-size: 12px; color: var(--muted); display: block; margin: 10px 0 6px
   border-top: 1px solid var(--line);
 }
 .composer { display: flex; align-items: flex-end; gap: 8px; padding: 0; }
+/* 输入行统一高度 = 单行输入框高（约 45px）：底对齐即中心对齐，输入框变高时按钮贴底 */
+.composer .icon-btn { width: 45px; height: 45px; border-radius: 14px; flex: none; }
+.composer .btn.slim {
+  height: 45px; padding: 0 18px; border-radius: 14px;
+  display: inline-flex; align-items: center; justify-content: center;
+}
 
 .progress { height: 8px; background: var(--panel-strong); border-radius: 99px; overflow: hidden; margin: 12px 0 6px; }
 .progress > i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .18s; }
@@ -419,7 +425,8 @@ label { font-size: 12px; color: var(--muted); display: block; margin: 10px 0 6px
 }
 .talk-btn {
   flex: 1; border: 1px solid var(--line); background: var(--field-bg); color: var(--text);
-  border-radius: 14px; padding: 12px 14px; font-size: 14px; font-weight: 650; text-align: center;
+  border-radius: 14px; height: 45px; padding: 0 14px; font-size: 14px; font-weight: 650; text-align: center;
+  display: flex; align-items: center; justify-content: center;
   user-select: none; touch-action: none; transition: background .15s, border-color .15s, transform .1s;
 }
 .talk-btn:active, .talk-btn.recording { background: rgba(201,164,104,.16); border-color: var(--accent); transform: scale(.985); }
