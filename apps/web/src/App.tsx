@@ -1509,8 +1509,7 @@ export default function App() {
                     e.target.style.height = 'auto'
                     e.target.style.height = `${Math.min(e.target.scrollHeight, 128)}px`
                   }}
-                  onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendText() } }}
-                  placeholder={t('输入加密消息…（Enter 发送，Shift+Enter 换行）')}
+                  placeholder={t('输入加密消息…（回车换行）')}
                 />
                 <button className="icon-btn" title={t('表情')} onClick={() => setEmojiOpen((v) => !v)}>☺</button>
                 {draft.trim()

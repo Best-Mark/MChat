@@ -269,6 +269,7 @@ label { font-size: 12px; color: var(--muted); display: block; margin: 10px 0 6px
 .bubble {
   background: var(--panel-strong); border: 1px solid var(--line); border-radius: 16px 16px 16px 4px;
   padding: 10px 13px; font-size: 14px; line-height: 1.55; word-break: break-word;
+  white-space: pre-wrap;
 }
 .msg.out .bubble { background: linear-gradient(135deg, rgba(201,164,104,.18), rgba(201,164,104,.08)); border-color: rgba(201,164,104,.3); border-radius: 16px 16px 4px 16px; }
 .msg-time { font-size: 10px; color: var(--muted); margin-top: 5px; }
@@ -319,7 +320,9 @@ label { font-size: 12px; color: var(--muted); display: block; margin: 10px 0 6px
   flex: 1; border: 1px solid var(--line); background: var(--field-bg); color: var(--text);
   border-radius: 14px; padding: 11px 14px; outline: none; font-size: 14px; line-height: 1.5;
   resize: none; max-height: 132px; font-family: inherit;
+  overflow-y: auto; scrollbar-width: none; -ms-overflow-style: none;
 }
+.composer-input::-webkit-scrollbar { display: none; }
 .composer-input:focus { border-color: rgba(201,164,104,.55); }
 
 /* ——— 通话：iPhone 原生电话质感全屏层 + 时间线条目 ——— */
