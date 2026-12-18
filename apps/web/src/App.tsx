@@ -1380,8 +1380,6 @@ export default function App() {
                 <div className="sub-line mono ellipsis">{shortDid(activeChat.did)}</div>
               </div>
             </div>
-            <button className="icon-btn" title={t('语音通话')} onClick={startVoiceCall}>📞</button>
-            <button className="icon-btn" title={t('视频通话')} onClick={startVideoCall}>📹</button>
             {!isStranger(activeChat.did) && (
               <button className="icon-btn" title={t('编辑备注')} onClick={() => openAlias(activeChat)}>✎</button>
             )}
@@ -1517,7 +1515,7 @@ export default function App() {
                 <button className="icon-btn" title={t('表情')} onClick={() => setEmojiOpen((v) => !v)}>☺</button>
                 {draft.trim()
                   ? <button className="btn primary slim" style={{ width: 'auto' }} disabled={busy} onClick={sendText}>{t('发送')}</button>
-                  : <button className="icon-btn" title={t('发送媒体消息')} onClick={() => { clearMediaPick(); setSheet('media') }}>＋</button>}
+                  : <button className="icon-btn" title={t('更多功能')} onClick={() => { clearMediaPick(); setSheet('media') }}>＋</button>}
               </>
             ) : (
               <button
@@ -2022,9 +2020,14 @@ export default function App() {
             <div className="grabber" />
             {!mediaFile ? (
               <>
-                <h3>{t('发送媒体消息')}</h3>
-                <p className="muted small">{t('附件加密后随消息端到端传输，仅收发双方能解开，不经任何服务器存储；单个附件上限 10MB。')}</p>
+                <h3>{t('更多功能')}</h3>
                 <div className="attach-grid">
+                  <button className="attach-tile" onClick={() => { setSheet(null); clearMediaPick(); startVoiceCall() }}>
+                    <span className="ic">📞</span>{t('语音通话')}
+                  </button>
+                  <button className="attach-tile" onClick={() => { setSheet(null); clearMediaPick(); startVideoCall() }}>
+                    <span className="ic">📹</span>{t('视频通话')}
+                  </button>
                   <button className="attach-tile" onClick={() => pickMedia('image')}>
                     <span className="ic">🖼️</span>{t('照片')}
                   </button>
@@ -2035,6 +2038,7 @@ export default function App() {
                     <span className="ic">📄</span>{t('文件')}
                   </button>
                 </div>
+                <p className="muted small">{t('附件加密后随消息端到端传输，仅收发双方能解开，不经任何服务器存储；单个附件上限 10MB。')}</p>
                 <button className="btn" onClick={() => { setSheet(null); clearMediaPick() }}>{t('取消')}</button>
               </>
             ) : (

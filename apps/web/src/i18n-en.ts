@@ -107,7 +107,7 @@ export const EN: Record<string, string> = {
   '发送中…': 'Sending…',
   '发送到「{name}」': 'Send to “{name}”',
   '发送前确认': 'Confirm before sending',
-  '发送媒体消息': 'Send media',
+  '更多功能': 'More actions',
   '取消': 'Cancel',
   '取消下载': 'Cancel download',
   '只保存在这台设备上': 'Stored only on this device',
