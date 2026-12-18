@@ -424,8 +424,6 @@ export const EN: Record<string, string> = {
     'This is a device-migration pairing code — use it in “Chat history migration”',
   '进入 Web 版': 'Enter web app',
   '连接超时，请重试': 'Connection timed out, please retry',
-  '退出会清空本机的全部消息与媒体缓存，仅保留身份和联系人。重新输入助记词登录后，联系人仍在，但聊天记录为空。':
-    'Signing out clears all local messages and media caches, keeping only identity and contacts. After signing in with your mnemonic again, contacts remain but chats are empty.',
   '退出即销毁': 'Destroy on exit',
   '退出登录': 'Sign out',
   '退出后需用助记词重新登录。若你遗忘或丢失助记词，身份与联系人将永远无法找回！':
