@@ -35,7 +35,7 @@ import { bindOutbox, enqueueOutbox } from '@nexuschat/core/outbox'
 import { getBiometricStore } from '@nexuschat/core/platform'
 import { RelayTransport } from '@nexuschat/core/relay-transport'
 import { P2PTransport, type ReceivedFile, type Transport } from '@nexuschat/core/transport'
-import type { CallResult, CallSignal, Contact, PlainMessage, StoredMessage } from '@nexuschat/core/types'
+import type { CallMedia, CallResult, CallSignal, Contact, PlainMessage, StoredMessage } from '@nexuschat/core/types'
 import { burnMessages, listContacts, listMessages, putContact, putMessage, setMessageStatus } from '@nexuschat/core/vault'
 import { t, getLang, setLang as setLangMod, onLangChange } from './i18n'
 import { APP_VERSION, compareVersions, downloadWithProgress, fetchSiteConfig, fmtBytes, siteConfigUrl, type SiteConfig } from './site-config'
@@ -104,7 +104,7 @@ const mediaKindOf = (mime?: string, name?: string): MediaView['kind'] => {
 const describeBody = (p: PlainMessage) => {
   if (p.kind === 'hello') return p.text || t('我把你添加为联系人了，开始加密对话吧')
   if (p.kind === 'voice') return t('[语音 {dur}]', { dur: fmtVoice(p.voice?.durationMs ?? 0) })
-  if (p.kind === 'call') return describeCall(p.call?.result ?? 'completed', p.call?.durationMs ?? 0)
+  if (p.kind === 'call') return describeCall(p.call?.result ?? 'completed', p.call?.durationMs ?? 0, p.call?.media ?? 'audio')
   if (p.kind.startsWith('call-')) return '' // 通话信令不进时间线
   if (p.kind === 'media') {
     const m = p.media
@@ -116,9 +116,9 @@ const describeBody = (p: PlainMessage) => {
   return p.text ?? ''
 }
 
-/** 通话摘要展示：双方时间线共用发起方发来的同一条记录 */
-const describeCall = (result: CallResult, durationMs: number) =>
-  result === 'completed' ? t('语音通话 · {dur}', { dur: fmtVoice(durationMs) })
+/** 通话摘要展示：双方时间线共用发起方发来的同一条记录（语音/视频分开写，符合当前功能口径） */
+const describeCall = (result: CallResult, durationMs: number, media: CallMedia = 'audio') =>
+  result === 'completed' ? t(media === 'video' ? '视频通话 · {dur}' : '语音通话 · {dur}', { dur: fmtVoice(durationMs) })
     : result === 'missed' ? t('未接来电')
     : result === 'rejected' ? t('已拒绝')
     : result === 'cancelled' ? t('已取消')
@@ -157,23 +157,28 @@ const soundPref = {
 }
 
 let beepCtx: AudioContext | null = null
-function playBeep() {
+/** 提示音；video=true 时升调双响区分视频来电（不依赖任何音频文件，零资源） */
+function playBeep(video = false) {
   try {
     const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
     if (!Ctx) return
     beepCtx = beepCtx || new Ctx()
     const ctx = beepCtx
     if (ctx.state === 'suspended') void ctx.resume()
-    const osc = ctx.createOscillator()
-    const gain = ctx.createGain()
-    osc.type = 'sine'
-    osc.frequency.value = 660
-    gain.gain.setValueAtTime(0.0001, ctx.currentTime)
-    gain.gain.exponentialRampToValueAtTime(0.12, ctx.currentTime + 0.01)
-    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.18)
-    osc.connect(gain).connect(ctx.destination)
-    osc.start()
-    osc.stop(ctx.currentTime + 0.2)
+    const tones = video ? [880, 1100] : [660]
+    tones.forEach((freq, i) => {
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'sine'
+      osc.frequency.value = freq
+      const at = ctx.currentTime + i * 0.22
+      gain.gain.setValueAtTime(0.0001, at)
+      gain.gain.exponentialRampToValueAtTime(0.12, at + 0.01)
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.18)
+      osc.connect(gain).connect(ctx.destination)
+      osc.start(at)
+      osc.stop(at + 0.2)
+    })
   } catch { /* 无声环境/被浏览器拒绝：不打断收信 */ }
 }
 
@@ -308,14 +313,15 @@ export default function App() {
   /** RTC 适配器尚未建立时先到的远端 ICE 候选（接听前/重建前），ensureRtc 时移交 */
   const pendingIceRef = useRef<string[]>([])
   const [callUi, setCallUi] = useState<CallUi | null>(null)
-  /** 来电振铃：每 2 秒一响，跟随「消息提示音」开关；接听/挂断即停 */
+  /** 来电振铃：每 2 秒一响，跟随「消息提示音」开关；视频来电升调双响；接听/挂断即停 */
   useEffect(() => {
     if (callUi?.state !== 'ringing-in') return
-    const beep = () => { if (soundPref.enabled) playBeep() }
+    const video = callUi?.media === 'video'
+    const beep = () => { if (soundPref.enabled) playBeep(video) }
     beep()
     const id = setInterval(beep, 2000)
     return () => clearInterval(id)
-  }, [callUi?.state])
+  }, [callUi?.state, callUi?.media])
   useEffect(() => { lastReadRef.current = lastRead; localStorage.setItem('nexuschat.lastRead', JSON.stringify(lastRead)) }, [lastRead])
   useEffect(() => { activeChatRef.current = activeChat }, [activeChat])
   /** 未读总数 = 对端发来且超过已读水位的消息 */
@@ -869,6 +875,11 @@ export default function App() {
       onConnected: () => callRef.current?.notifyConnected(),
       onFailed: () => callRef.current?.notifyFailed(),
       onLocalCandidate: (c) => callRef.current?.notifyLocalCandidate(c),
+      onCameraUnavailable: () => {
+        showToast(t('摄像头不可用，已转为语音通话'), 'error')
+        setCallUi((p) => (p ? { ...p, videoOn: false, hasVideo: false } : p))
+      },
+      onRemoteTrack: () => setCallUi((p) => (p ? { ...p } : p)), // 触发重渲染以绑定远端视频
     })
     // 适配器建立前先到的远端候选：交给 WebRtcCall 的远端描述缓冲
     const early = pendingIceRef.current.splice(0)
@@ -886,7 +897,7 @@ export default function App() {
         void sendCallSummary(a.to, a.result, a.durationMs, a.media)
         break
       case 'need-offer':
-        ensureRtc().startAsCaller()
+        ensureRtc().startAsCaller(a.media)
           .then((sdp) => callRef.current?.provideOffer(a.sessionId, sdp))
           .catch(() => {
             showToast(t('无法访问麦克风，请检查浏览器权限'), 'error')
@@ -894,7 +905,7 @@ export default function App() {
           })
         break
       case 'need-answer':
-        ensureRtc().acceptOffer(a.sdp)
+        ensureRtc().acceptOffer(a.sdp, a.media)
           .then((sdp) => callRef.current?.provideAnswer(a.sessionId, sdp))
           .catch(() => {
             showToast(t('无法访问麦克风，请检查浏览器权限'), 'error')
@@ -912,15 +923,27 @@ export default function App() {
       case 'state': {
         if (a.state === 'idle') break
         const peer = peerOf(a.peer)
-        setCallUi((prev) => ({
-          state: a.state as CallUi['state'],
-          peerDid: a.peer,
-          peerName: peer ? contactDisplayName(peer) : shortDid(a.peer),
-          avatar: peer?.avatar,
-          role: a.role,
-          muted: prev?.peerDid === a.peer ? prev.muted : false,
-          startedAt: a.state === 'in-call' ? Date.now() : (prev?.peerDid === a.peer ? prev.startedAt : 0),
-        }))
+        setCallUi((prev) => {
+          const samePeer = prev?.peerDid === a.peer
+          // 视频能力取适配器真实状态：摄像头不可用降级后，后续 state 动作不得把视频按钮复活
+          const rtc = rtcRef.current
+          // 媒体尚未取到时不能把 hasVideo=false 当成摄像头不可用（startCall 会先建 RTC 再 emit state）
+          const capable = a.media !== 'video'
+            ? false
+            : rtc && rtc.mediaReady ? rtc.hasVideo : (samePeer ? (prev?.hasVideo ?? true) : true)
+          return {
+            state: a.state as CallUi['state'],
+            peerDid: a.peer,
+            peerName: peer ? contactDisplayName(peer) : shortDid(a.peer),
+            avatar: peer?.avatar,
+            role: a.role,
+            media: a.media,
+            muted: samePeer ? (prev?.muted ?? false) : false,
+            videoOn: capable && (samePeer ? (prev?.videoOn ?? true) : true),
+            hasVideo: capable,
+            startedAt: a.state === 'in-call' ? Date.now() : (samePeer ? (prev?.startedAt ?? 0) : 0),
+          }
+        })
         break
       }
       case 'ended':
@@ -928,7 +951,7 @@ export default function App() {
         rtcRef.current = null
         pendingIceRef.current = []
         setCallUi(null)
-        showToast(describeCall(a.reason, a.durationMs), a.reason === 'completed' ? 'ok' : undefined)
+        showToast(describeCall(a.reason, a.durationMs, a.media), a.reason === 'completed' ? 'ok' : undefined)
         break
       case 'error':
         showToast(a.message, 'error')
@@ -951,7 +974,7 @@ export default function App() {
     else if (body.kind === 'call-busy') call.onBusy(body.from, s)
   }
 
-  function startVoiceCall() {
+  function startCall(media: CallMedia) {
     const peer = activeChat
     if (!identity || !peer) return
     if (!callCapable) {
@@ -963,7 +986,21 @@ export default function App() {
       return
     }
     ensureRtc()
-    callRef.current?.startCall(peer.did, 'audio')
+    callRef.current?.startCall(peer.did, media)
+  }
+  const startVoiceCall = () => startCall('audio')
+  const startVideoCall = () => startCall('video')
+
+  function toggleVideo() {
+    const rtc = rtcRef.current
+    if (!rtc || !rtc.hasVideo) return
+    const next = !rtc.isVideoEnabled
+    rtc.setVideoEnabled(next)
+    setCallUi((p) => (p ? { ...p, videoOn: next } : p))
+  }
+  async function switchCamera() {
+    const ok = await rtcRef.current?.switchCamera()
+    if (ok === false) showToast(t('设备不支持切换摄像头'), 'error')
   }
 
   function clearMediaPick() {
@@ -1344,6 +1381,7 @@ export default function App() {
               </div>
             </div>
             <button className="icon-btn" title={t('语音通话')} onClick={startVoiceCall}>📞</button>
+            <button className="icon-btn" title={t('视频通话')} onClick={startVideoCall}>📹</button>
             {!isStranger(activeChat.did) && (
               <button className="icon-btn" title={t('编辑备注')} onClick={() => openAlias(activeChat)}>✎</button>
             )}
@@ -2179,6 +2217,8 @@ export default function App() {
       {callUi && (
         <CallOverlay
           ui={callUi}
+          localStream={rtcRef.current?.localStream ?? null}
+          remoteStream={rtcRef.current?.remoteStream ?? null}
           onAccept={() => callRef.current?.accept()}
           onReject={() => callRef.current?.reject()}
           onHangup={() => callRef.current?.hangup()}
@@ -2187,6 +2227,8 @@ export default function App() {
             rtcRef.current?.setMicEnabled(!next)
             setCallUi((p) => (p ? { ...p, muted: next } : p))
           }}
+          onToggleVideo={toggleVideo}
+          onSwitchCamera={() => void switchCamera()}
         />
       )}
       {toast && <div className={`toast ${toast.kind ?? ''}`}>{toast.text}</div>}

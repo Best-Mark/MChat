@@ -27,12 +27,12 @@ export type CallAction =
   | { type: 'summary'; to: string; sessionId: string; result: CallResult; durationMs: number; media: CallMedia }
   /** 媒体适配器动作 */
   | { type: 'need-offer'; sessionId: string; media: CallMedia }
-  | { type: 'need-answer'; sessionId: string; sdp: string }
+  | { type: 'need-answer'; sessionId: string; sdp: string; media: CallMedia }
   | { type: 'apply-answer'; sessionId: string; sdp: string }
   | { type: 'apply-candidate'; sessionId: string; candidate: string }
   /** UI 同步 */
   | { type: 'state'; state: CallState; sessionId: string; peer: string; role: CallRole; media: CallMedia }
-  | { type: 'ended'; sessionId: string; reason: CallResult; durationMs: number; role: CallRole }
+  | { type: 'ended'; sessionId: string; reason: CallResult; durationMs: number; role: CallRole; media: CallMedia }
   | { type: 'error'; message: string }
 
 export type CallTimers = {
@@ -118,7 +118,7 @@ export class CallSession {
     if (this.state !== 'ringing-in') return
     this.clearRingTimer()
     this.setState('connecting')
-    this.emit({ type: 'need-answer', sessionId: this.sessionId, sdp: this.remoteOfferSdp })
+    this.emit({ type: 'need-answer', sessionId: this.sessionId, sdp: this.remoteOfferSdp, media: this.media })
   }
 
   /** 被叫拒接 */
@@ -391,7 +391,7 @@ export class CallSession {
     if (role === 'out' && sessionId) {
       this.emit({ type: 'summary', to: peer, sessionId, result: reason, durationMs, media })
     }
-    this.emit({ type: 'ended', sessionId, reason, durationMs, role })
+    this.emit({ type: 'ended', sessionId, reason, durationMs, role, media })
     this.sessionId = ''
     this.peer = ''
     this.remoteOfferSdp = ''

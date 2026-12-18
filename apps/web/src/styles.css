@@ -316,39 +316,102 @@ label { font-size: 12px; color: var(--muted); display: block; margin: 10px 0 6px
 }
 .composer-input:focus { border-color: rgba(201,164,104,.55); }
 
-/* ——— 语音通话：全屏层 + 时间线条目 ——— */
+/* ——— 通话：iPhone 原生电话质感全屏层 + 时间线条目 ——— */
 .call-overlay {
   position: fixed; z-index: 300;
   top: 0; right: 0; bottom: 0; left: 0;
   display: flex; align-items: center; justify-content: center;
-  background: rgba(10, 8, 6, .82);
-  backdrop-filter: blur(10px);
+  /* 纯色兜底在前，渐变覆盖；老 WebView 不认 radial-gradient 时仍有深色底 */
+  background: #14171c;
+  background: radial-gradient(150% 110% at 50% -10%, #2b3442 0%, #1b2029 42%, #0d1014 100%);
+  color: #f5f6f8;
 }
-.call-card {
-  width: min(86%, 340px);
-  background: var(--panel); border: 1px solid var(--line);
-  border-radius: 24px; padding: 32px 22px 26px; text-align: center;
-  box-shadow: var(--shadow);
+.call-overlay.is-video { background: #000; }
+.call-stage {
+  position: relative; z-index: 2;
+  width: 100%; height: 100%;
+  display: flex; flex-direction: column; align-items: center;
+  padding: 44px 24px 52px;
+  padding-top: max(44px, env(safe-area-inset-top));
+  padding-bottom: max(52px, env(safe-area-inset-bottom));
+  box-sizing: border-box;
 }
+.call-top { text-align: center; width: 100%; }
+.call-brand { font-size: 13px; font-weight: 700; letter-spacing: .16em; opacity: .55; text-transform: uppercase; }
+.call-secure {
+  display: inline-flex; align-items: center; gap: 5px;
+  margin-top: 8px; padding: 5px 12px; border-radius: 999px;
+  font-size: 11px; color: #8fe0b4;
+  background: rgba(76, 175, 130, .12); border: 1px solid rgba(76, 175, 130, .3);
+}
+.call-identity { position: relative; margin: auto 0 0; width: 132px; height: 132px; display: grid; place-items: center; }
 .call-avatar {
-  width: 88px; height: 88px; border-radius: 50%; margin: 0 auto 16px;
-  background: linear-gradient(135deg, var(--accent), var(--accent2));
-  display: grid; place-items: center; overflow: hidden;
-  font-size: 34px; font-weight: 800; color: var(--on-accent);
+  position: relative; z-index: 2;
+  width: 116px; height: 116px; border-radius: 50%; overflow: hidden;
+  background: linear-gradient(135deg, #c9a46a, #8a6b3f);
+  display: grid; place-items: center;
+  font-size: 46px; font-weight: 800; color: #fff;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, .45);
 }
 .call-avatar img { width: 100%; height: 100%; object-fit: cover; }
-.call-name { font-size: 20px; font-weight: 700; margin-bottom: 6px; }
-.call-sub { font-size: 14px; color: var(--muted); margin-bottom: 26px; min-height: 20px; font-variant-numeric: tabular-nums; }
-.call-actions { display: flex; gap: 14px; justify-content: center; }
-.call-btn {
-  min-width: 92px; padding: 13px 20px; border-radius: 999px; border: 1px solid var(--line);
-  background: var(--panel-strong); color: var(--text);
-  font-size: 15px; font-weight: 650; transition: transform .12s, background .16s;
+.call-halo {
+  position: absolute; top: 50%; left: 50%; width: 116px; height: 116px;
+  margin: -58px 0 0 -58px; border-radius: 50%;
+  border: 1px solid rgba(201, 164, 106, .5);
+  opacity: 0;
 }
-.call-btn:active { transform: scale(.96); }
-.call-btn.ok { background: #4aa86c; border-color: transparent; color: #fff; }
-.call-btn.danger { background: #c95244; border-color: transparent; color: #fff; }
-.call-btn.ghost { background: var(--field-bg); }
+.call-identity.is-ringing .call-halo { animation: call-pulse 2.4s ease-out infinite; }
+.call-identity.is-ringing .call-halo-2 { animation-delay: 1.2s; }
+@keyframes call-pulse {
+  0% { transform: scale(1); opacity: .65; }
+  100% { transform: scale(1.9); opacity: 0; }
+}
+.call-name { margin-top: 26px; font-size: 27px; font-weight: 700; letter-spacing: .01em; text-align: center; word-break: break-all; }
+.call-sub { margin-top: 8px; font-size: 15px; color: rgba(245, 246, 248, .62); min-height: 22px; font-variant-numeric: tabular-nums; text-align: center; }
+.call-sub.is-timer { font-size: 17px; color: rgba(245, 246, 248, .8); letter-spacing: .08em; }
+.call-hint { margin-top: 10px; font-size: 12px; color: rgba(245, 246, 248, .45); text-align: center; }
+.call-controls { margin-top: auto; width: 100%; max-width: 420px; }
+.call-btn-row { display: flex; gap: 22px; justify-content: center; align-items: flex-start; }
+.call-btn-row.four { gap: 14px; }
+.call-ctrl {
+  width: 68px; height: 68px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .16);
+  background: rgba(255, 255, 255, .12); color: #f5f6f8;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  cursor: pointer; transition: transform .12s, background .16s;
+  -webkit-tap-highlight-color: transparent;
+}
+.call-btn-row.four .call-ctrl { width: 62px; height: 62px; }
+.call-ctrl span { font-size: 10px; opacity: .85; }
+.call-ctrl:active { transform: scale(.93); }
+.call-ctrl.active { background: #f5f6f8; color: #1b2029; border-color: transparent; }
+.call-ctrl.answer { background: #34c759; border-color: transparent; color: #fff; width: 76px; height: 76px; }
+.call-ctrl.decline { background: #ff453a; border-color: transparent; color: #fff; }
+.call-ctrl.answer:active, .call-ctrl.decline:active { opacity: .85; }
+/* 视频画面：远端铺满 + 本机画中画 */
+.call-remote-video {
+  position: absolute; z-index: 1;
+  top: 0; right: 0; bottom: 0; left: 0;
+  width: 100%; height: 100%; object-fit: cover;
+  background: #000;
+}
+.call-video-veil {
+  position: absolute; z-index: 1;
+  top: 0; right: 0; bottom: 0; left: 0;
+  background: linear-gradient(180deg, rgba(0, 0, 0, .42) 0%, transparent 26%, transparent 68%, rgba(0, 0, 0, .55) 100%);
+  pointer-events: none;
+}
+.call-local-pip {
+  position: absolute; z-index: 3;
+  right: 18px; bottom: 150px;
+  width: 104px; height: 146px; object-fit: cover;
+  border-radius: 14px; overflow: hidden;
+  background: #23262c; border: 2px solid rgba(255, 255, 255, .35);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .5);
+}
+.call-local-off {
+  display: grid; place-items: center; text-align: center; padding: 8px;
+  font-size: 11px; color: rgba(255, 255, 255, .6);
+}
 .call-line {
   align-self: center; font-size: 11px; color: var(--muted);
   background: var(--panel); border: 1px solid var(--line);

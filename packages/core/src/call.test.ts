@@ -239,6 +239,31 @@ describe('通话状态机', () => {
     expect(c.of('signal').filter((a) => a.kind === 'call-offer')).toHaveLength(3)
   })
 
+  it('视频通话：offer/answer/ended 全程带 media=video，摘要也按视频落', () => {
+    const c = collect()
+    const s = new CallSession({ selfDid: 'me', onAction: c.onAction, timers: fakeTimers().timers })
+    const sid = s.startCall('peer-v', 'video')
+    s.provideOffer(sid, 'v-offer')
+    expect(c.of('signal').find((a) => a.kind === 'call-offer')?.signal.media).toBe('video')
+
+    // 被叫接听：need-answer 必须带 video，否则宿主会按语音取流
+    const c2 = collect()
+    const s2 = new CallSession({ selfDid: 'you', onAction: c2.onAction, timers: fakeTimers().timers })
+    s2.onOffer('peer-u', sig({ sessionId: 'v1', media: 'video', sdp: 'v-offer' }))
+    expect(s2.current.media).toBe('video')
+    s2.accept()
+    expect(c2.of('need-answer')[0]?.media).toBe('video')
+    s2.provideAnswer('v1', 'v-answer')
+    expect(c2.of('signal').find((a) => a.kind === 'call-answer')?.signal.media).toBe('video')
+
+    // 通话中挂断：ended/summary 均带 video
+    s.onAnswer('peer-v', sig({ sessionId: sid, sdp: 'v-answer' }))
+    s.notifyConnected()
+    s.hangup()
+    expect(c.of('summary')[0]?.media).toBe('video')
+    expect(c.of('ended')[0]?.media).toBe('video')
+  })
+
   it('同一通呼叫的 offer 重传：振铃中不回 busy、不重建会话；接通后补发 answer', () => {
     const c = collect()
     const s = new CallSession({ selfDid: 'me', onAction: c.onAction, timers: fakeTimers().timers })
