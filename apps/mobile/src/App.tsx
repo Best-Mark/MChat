@@ -102,6 +102,8 @@ export default function App() {
   const [lockBio, setLockBio] = useState(false)
   const [lockStatus, setLockStatus] = useState<LockStatus>({ locked: false, biometric: false })
   const [lockSheet, setLockSheet] = useState<'set' | 'change' | 'bio' | null>(null)
+  const [logoutOpen, setLogoutOpen] = useState(false)
+  const [logoutAck, setLogoutAck] = useState('')
   const [bioSupported, setBioSupported] = useState(false)
   const [unlockPass, setUnlockPass] = useState('')
   const [unlockErr, setUnlockErr] = useState('')
@@ -759,45 +761,40 @@ export default function App() {
   }
 
   function logout() {
-    Alert.alert(
-      '退出登录',
-      '警告：退出将永久销毁本机所有聊天记录，且无法恢复！',
-      [
-        { text: '取消', style: 'cancel' },
-        {
-          text: '确认退出并销毁',
-          style: 'destructive',
-          onPress: () => void (async () => {
-            try {
-              await burnMessages()
-            } catch (e) {
-              notify('聊天记录销毁失败', `${(e as Error).message}，已中止退出`)
-              return
-            }
-            try {
-              await clearPersistedIdentity()
-            } catch (e) {
-              notify('身份清除失败', `${(e as Error).message}，请再次点击重试`)
-              return
-            }
-            transport.current?.stop()
-            transport.current = null
-            identityRef.current = null
-            contactsRef.current = []
-            setIdentity(null)
-            setMessages([])
-            setPlain({})
-            setActiveChat(null)
-            setScreen('chats')
-            setOnboardStep('welcome')
-            setLocked(false)
-            setLockBio(false)
-            setLockStatus({ locked: false, biometric: false })
-            setReady(true)
-          })(),
-        },
-      ],
-    )
+    setLogoutAck('')
+    setLogoutOpen(true)
+  }
+
+  function confirmLogout() {
+    void (async () => {
+      try {
+        await burnMessages()
+      } catch (e) {
+        notify('聊天记录销毁失败', `${(e as Error).message}，已中止退出`)
+        return
+      }
+      try {
+        await clearPersistedIdentity()
+      } catch (e) {
+        notify('身份清除失败', `${(e as Error).message}，请再次点击重试`)
+        return
+      }
+      transport.current?.stop()
+      transport.current = null
+      identityRef.current = null
+      contactsRef.current = []
+      setIdentity(null)
+      setMessages([])
+      setPlain({})
+      setActiveChat(null)
+      setScreen('chats')
+      setOnboardStep('welcome')
+      setLocked(false)
+      setLockBio(false)
+      setLockStatus({ locked: false, biometric: false })
+      setReady(true)
+      setLogoutOpen(false)
+    })()
   }
 
   if (!ready) {
@@ -1303,6 +1300,38 @@ export default function App() {
             <TextInput style={styles.input} value={aliasInput} onChangeText={setAliasInput} placeholder="备注名称" placeholderTextColor="#9e9587" />
             <TouchableOpacity style={styles.primary} onPress={() => void addContact()}><Text style={styles.primaryText}>添加</Text></TouchableOpacity>
             <TouchableOpacity style={styles.btn} onPress={() => setAddOpen(false)}><Text style={styles.btnText}>取消</Text></TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={logoutOpen} transparent animationType="slide" onRequestClose={() => setLogoutOpen(false)}>
+        <View style={styles.modalMask}>
+          <View style={styles.modal}>
+            <Text style={styles.h2}>退出登录</Text>
+            <View style={{ width: '100%', borderWidth: 1, borderColor: 'rgba(217,122,104,0.4)', backgroundColor: 'rgba(217,122,104,0.12)', borderRadius: 14, padding: 12, marginBottom: 10 }}>
+              <Text style={[styles.muted, { color: '#d97a68' }]}>警告：退出将永久销毁本机所有聊天记录，且无法恢复！</Text>
+              <Text style={[styles.muted, { color: '#d97a68', fontWeight: '700', marginTop: 6 }]}>退出后需用助记词重新登录。若你遗忘或丢失助记词，身份与联系人将永远无法找回！</Text>
+            </View>
+            <Text style={[styles.muted, { textAlign: 'center' }]}>身份和联系人会保留。下次用助记词登录后，聊天界面为空白。</Text>
+            <Text style={[styles.muted, { alignSelf: 'flex-start', marginTop: 12, marginBottom: 6 }]}>请输入「我已知晓」以确认</Text>
+            <TextInput
+              style={[styles.input, { width: '100%' }]}
+              value={logoutAck}
+              onChangeText={setLogoutAck}
+              placeholder="我已知晓"
+              placeholderTextColor="#9e9587"
+              contextMenuHidden
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <TouchableOpacity
+              style={[styles.danger, { width: '100%', marginTop: 0, opacity: logoutAck.trim() === '我已知晓' ? 1 : 0.4 }]}
+              disabled={logoutAck.trim() !== '我已知晓'}
+              onPress={confirmLogout}
+            >
+              <Text style={styles.primaryText}>确认退出并销毁</Text>
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.btn, { width: '100%' }]} onPress={() => setLogoutOpen(false)}><Text style={styles.btnText}>取消</Text></TouchableOpacity>
           </View>
         </View>
       </Modal>

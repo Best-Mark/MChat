@@ -251,6 +251,8 @@ export default function App() {
   const [bioOn, setBioOn] = useState(false)
   const [lockBusy, setLockBusy] = useState(false)
   const [showMnemonic, setShowMnemonic] = useState(false)
+  /** 退出登录确认：必须手动输入指定短语（不接受粘贴）才能点确认 */
+  const [logoutAck, setLogoutAck] = useState('')
   /** 个人资料（头像/昵称）：只存本机，随公钥二维码点对点交换 */
   const [profile, setProfile] = useState<Profile>(emptyProfile())
   const [profileDraft, setProfileDraft] = useState<Profile>(emptyProfile())
@@ -1845,7 +1847,7 @@ export default function App() {
               </button>
 
               <div className="section-title">{t('账号')}</div>
-              <button className="btn danger" onClick={() => setSheet('logout')}>{t('退出登录')}</button>
+              <button className="btn danger" onClick={() => { setLogoutAck(''); setSheet('logout') }}>{t('退出登录')}</button>
               <p className="muted small" style={{ lineHeight: 1.7, marginTop: 16 }}>
                 {t('退出会清空本机的全部消息与媒体缓存，仅保留身份和联系人。重新输入助记词登录后，联系人仍在，但聊天记录为空。')}
               </p>
@@ -2189,11 +2191,24 @@ export default function App() {
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="row"><span className="chip danger">{t('不可逆操作')}</span></div>
             <h3 style={{ marginTop: 14 }}>{t('退出登录')}</h3>
-            <div className="warn-box">{t('警告：退出将永久销毁本机所有聊天记录，且无法恢复！')}</div>
+            <div className="warn-box">
+              {t('警告：退出将永久销毁本机所有聊天记录，且无法恢复！')}
+              <div style={{ marginTop: 8, fontWeight: 700 }}>{t('退出后需用助记词重新登录。若你遗忘或丢失助记词，身份与联系人将永远无法找回！')}</div>
+            </div>
             <p className="muted small" style={{ lineHeight: 1.7 }}>{t('身份和联系人会保留。下次用助记词登录后，聊天界面为空白。')}</p>
+            <p className="small" style={{ marginTop: 12 }}>{t('请输入「我已知晓」以确认')}</p>
+            <input
+              className="field"
+              value={logoutAck}
+              onChange={(e) => setLogoutAck(e.target.value)}
+              onPaste={(e) => e.preventDefault()}
+              onDrop={(e) => e.preventDefault()}
+              placeholder={t('我已知晓')}
+              autoComplete="off"
+            />
             <div className="row" style={{ marginTop: 16 }}>
               <button className="btn" disabled={busy} onClick={() => setSheet(null)}>{t('取消')}</button>
-              <button className="btn danger" disabled={busy} onClick={() => void logout()}>{busy ? t('正在退出…') : t('确认退出并销毁')}</button>
+              <button className="btn danger" disabled={busy || logoutAck.trim() !== t('我已知晓')} onClick={() => void logout()}>{busy ? t('正在退出…') : t('确认退出并销毁')}</button>
             </div>
           </div>
         </div>
