@@ -10,6 +10,7 @@
     ".": "./src/index.ts",
     "./applock": "./src/applock.ts",
     "./backup": "./src/backup.ts",
+    "./call": "./src/call.ts",
     "./crypto": "./src/crypto.ts",
     "./device": "./src/device.ts",
     "./identity": "./src/identity.ts",

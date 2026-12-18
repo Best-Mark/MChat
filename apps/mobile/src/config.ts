@@ -2,6 +2,9 @@
 /** ws:// 仅供开发；生产必须使用 wss://（TLS），iOS 会对非 TLS 域名强制 ATS 拦截 */
 export const RELAY_URLS = ['wss://mapp.7zan.com/relay']
 
+/** WebRTC 通话 ICE 服务器：可配置、不写死；缺省公共 STUN 兜底。自托管 coturn 后填自家 stun/turn（逗号分隔多项） */
+export const ICE_URLS = ['stun:stun.l.google.com:19302']
+
 /** 本机 App 版本：与 android/app/build.gradle 的 versionName / versionCode 保持同步（发版时两处一起改） */
 export const APP_VERSION_NAME = '1.0.0'
 export const APP_VERSION_CODE = 1

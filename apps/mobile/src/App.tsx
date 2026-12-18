@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ActivityIndicator, Alert, AppState, Clipboard, Image, Linking, Modal, SafeAreaView, ScrollView, StatusBar, StyleSheet,
-  Text, TextInput, TouchableOpacity, View,
+  ActivityIndicator, Alert, AppState, Clipboard, Image, Linking, Modal, PermissionsAndroid, Platform, SafeAreaView, ScrollView,
+  StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from 'react-native'
 import DocumentPicker from 'react-native-document-picker'
 import RNFS from 'react-native-fs'
@@ -15,8 +15,11 @@ import {
   persistIdentity, putContact, putMessage, qrAvatarOf, randomBytes, recordToStored, RelayTransport, saveProfile, sealMessage,
   setBiometricEnabled, setLocalLock, shortDid, toB64, toHex, toStored, transferQrPayload, unlockWithBiometric, unlockWithPassword,
   type Contact, type IdentityMaterial, type LockStatus, type Peer, type PlainMessage, type Profile, type TransferPairing,
-  type StoredMessage, type Transport, type TransferMode,
+  type StoredMessage, type Transport, type TransferMode, type CallMedia, type CallResult, type CallSignal,
 } from '@nexuschat/core'
+import { CallSession, type CallAction } from '@nexuschat/core/call'
+import { rtcCapable, WebRtcCall } from './call-rtc'
+import { CallOverlay, type CallUi } from './CallOverlay'
 import { APP_VERSION_CODE, APP_VERSION_NAME, configUrl, RELAY_URLS } from './config'
 import { initPlatform, supportsBiometric } from './platform'
 
@@ -41,9 +44,25 @@ const mediaKindOf = (mime?: string, name?: string): 'image' | 'video' | 'file' =
   return 'file'
 }
 
+/** 通话摘要展示：双方时间线共用发起方发来的同一条记录（语音/视频分开写，符合当前功能口径） */
+const fmtDur = (ms: number) => {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+}
+
+const describeCall = (result: CallResult, durationMs: number, media: CallMedia = 'audio') =>
+  result === 'completed' ? `${media === 'video' ? '视频通话' : '语音通话'} · ${fmtDur(durationMs)}`
+  : result === 'missed' ? '未接来电'
+  : result === 'rejected' ? '已拒绝'
+  : result === 'cancelled' ? '已取消'
+  : result === 'busy' ? '对方忙线'
+  : '呼叫失败'
+
 const plainLabel = (body: PlainMessage) => {
   if (body.kind === 'hello') return body.text || '我把你添加为联系人了'
   if (body.kind === 'voice') return '[语音消息]'
+  if (body.kind === 'call') return describeCall(body.call?.result ?? 'completed', body.call?.durationMs ?? 0, body.call?.media ?? 'audio')
+  if (body.kind.startsWith('call-')) return '' // 通话信令不进时间线
   if (body.kind === 'media') {
     const m = body.media
     if (!m) return '[附件]'
@@ -165,8 +184,22 @@ export default function App() {
   const chatScrollRef = useRef<ScrollView | null>(null)
   /** 引导流程中待进入的身份（建号后先设本地密码再进入） */
   const pendingIdentity = useRef<IdentityMaterial | null>(null)
+  /** 通话：状态机（core/call，纯逻辑）+ 媒体适配器（WebRTC）+ 全屏通话 UI */
+  const [callUi, setCallUi] = useState<CallUi | null>(null)
+  const [toast, setToast] = useState<{ id: number; msg: string } | null>(null)
+  const callRef = useRef<CallSession | null>(null)
+  const rtcRef = useRef<WebRtcCall | null>(null)
+  /** 适配器建立前先到的远端 ICE 候选：绝不静默丢弃 */
+  const pendingIceRef = useRef<string[]>([])
 
   const notify = useCallback((title: string, message?: string) => Alert.alert(title, message), [])
+
+  /** 轻提示（通话结束原因、呼叫失败等一次性反馈）：2.6s 自动消失 */
+  const showToast = useCallback((msg: string) => {
+    const id = Date.now()
+    setToast({ id, msg })
+    setTimeout(() => setToast((p) => (p && p.id === id ? null : p)), 2600)
+  }, [])
 
   /** 检查更新：对比站点配置里的 Android versionCode，有新版弹窗引导下载 */
   const [updateBusy, setUpdateBusy] = useState(false)
@@ -260,6 +293,7 @@ export default function App() {
     setProfile(await loadProfile())
     const addr = await getDeviceAddr()
     setDevAddr(addr)
+    callRef.current = new CallSession({ selfDid: me.did, onAction: (a) => handleCallAction(a) })
     await reload(me)
     if (!transport.current) {
       const t = new RelayTransport(me.did, `NexusChat-${addr.slice(-6)}`, RELAY_URLS, undefined, addr)
@@ -281,6 +315,10 @@ export default function App() {
         }
         try {
           const body = await openMessage(env, self, from.xPub, from.edPub)
+          if (body.kind === 'call-offer' || body.kind === 'call-answer' || body.kind === 'call-ice' || body.kind === 'call-bye' || body.kind === 'call-busy') {
+            handleCallSignal(body) // 通话信令：进状态机，不入库、不进时间线
+            return
+          }
           const stored = toStored(env, 'in', body.media?.cid)
           await putMessage(stored, self.vaultKey)
           setMessages((prev) => [...prev, stored])
@@ -289,6 +327,10 @@ export default function App() {
           if (imgIn) setMediaImgs((prev) => ({ ...prev, [stored.id]: imgIn }))
           const label = contactDisplayName(from)
           if (body.kind === 'hello') notify('新的联系人', `${label} 把你添加为联系人了`)
+          else if (body.kind === 'call') {
+            // 通话摘要：未接来电单独提醒；已接通/已挂断的记录不打扰（通话刚结束）
+            if (body.call?.result === 'missed') notify('未接来电', `${label} · ${body.call?.media === 'video' ? '视频通话' : '语音通话'}`)
+          }
           else if (!known) notify('新联系人来信', `${label}：${plainLabel(body)}`)
           else notify('收到新消息', `${label}：${plainLabel(body)}`)
         } catch {
@@ -613,6 +655,212 @@ export default function App() {
   }
 
   /** 打开备注编辑（会话头点击 / 联系人列表「备注」都走这里） */
+  // ---------- 语音/视频通话：信令走密文信封（不入补发队列），媒体走 WebRTC 直连 ----------
+
+  const peerOf = (did: string) => contactsRef.current.find((c) => c.did === did)
+
+  /** 通话信令：加密发送、不过出站队列——过期的呼叫补发只会打扰 */
+  async function sendCallSignal(to: string, kind: 'call-offer' | 'call-answer' | 'call-ice' | 'call-bye' | 'call-busy', signal: CallSignal) {
+    const self = identityRef.current
+    const peer = peerOf(to)
+    if (!self || !peer) return
+    try {
+      const body: PlainMessage = { kind, from: self.did, to, callSignal: signal, ts: Date.now() }
+      const env = await sealMessage(body, self, peer.xPub)
+      transport.current?.sendEnvelope(env)
+    } catch (e) {
+      showToast('呼叫失败')
+      addLog(`呼叫失败：${(e as Error).message}`)
+    }
+  }
+
+  /** 通话摘要（仅发起方发）：普通消息落双方时间线，对端离线走补发队列 */
+  async function sendCallSummary(to: string, result: CallResult, durationMs: number, media: CallMedia) {
+    const self = identityRef.current
+    const peer = peerOf(to)
+    if (!self || !peer) return
+    try {
+      const body: PlainMessage = { kind: 'call', from: self.did, to, call: { result, durationMs, media }, ts: Date.now() }
+      const env = await sealMessage(body, self, peer.xPub)
+      const stored = toStored(env, 'out')
+      await putMessage(stored, self.vaultKey)
+      await enqueueOutbox(env, self.vaultKey) // 摘要可补发：对端离线也能收到通话记录
+      transport.current?.sendEnvelope(env)
+      setMessages((prev) => [...prev, stored])
+      setPlain((prev) => ({ ...prev, [stored.id]: plainLabel(body) }))
+    } catch {
+      showToast('呼叫失败')
+    }
+  }
+
+  function ensureRtc(): WebRtcCall {
+    if (rtcRef.current) return rtcRef.current
+    rtcRef.current = new WebRtcCall({
+      onConnected: () => callRef.current?.notifyConnected(),
+      onFailed: () => callRef.current?.notifyFailed(),
+      onLocalCandidate: (c) => callRef.current?.notifyLocalCandidate(c),
+      onCameraUnavailable: () => {
+        showToast('摄像头不可用，已转为语音通话')
+        setCallUi((p) => (p ? { ...p, videoOn: false, hasVideo: false } : p))
+      },
+      onRemoteTrack: () => setCallUi((p) => (p ? { ...p } : p)), // 触发重渲染以绑定远端视频
+    })
+    // 适配器建立前先到的远端候选：交给 WebRtcCall 的远端描述缓冲
+    const early = pendingIceRef.current.splice(0)
+    for (const c of early) void rtcRef.current.addCandidate(c)
+    return rtcRef.current
+  }
+
+  /** CallSession 的全部宿主动作：信令发送 / 摘要 / 媒体适配 / UI 同步 */
+  function handleCallAction(a: CallAction) {
+    switch (a.type) {
+      case 'signal':
+        void sendCallSignal(a.to, a.kind, a.signal)
+        break
+      case 'summary':
+        void sendCallSummary(a.to, a.result, a.durationMs, a.media)
+        break
+      case 'need-offer':
+        ensureRtc().startAsCaller(a.media)
+          .then((sdp) => callRef.current?.provideOffer(a.sessionId, sdp))
+          .catch(() => {
+            showToast('无法访问麦克风，请检查系统权限')
+            callRef.current?.notifyFailed()
+          })
+        break
+      case 'need-answer':
+        ensureRtc().acceptOffer(a.sdp, a.media)
+          .then((sdp) => callRef.current?.provideAnswer(a.sessionId, sdp))
+          .catch(() => {
+            showToast('无法访问麦克风，请检查系统权限')
+            callRef.current?.notifyFailed()
+          })
+        break
+      case 'apply-answer':
+        void rtcRef.current?.applyAnswer(a.sdp).catch(() => callRef.current?.notifyFailed())
+        break
+      case 'apply-candidate':
+        // 适配器可能尚未建立（被叫接听前）：先缓存，ensureRtc 时移交，绝不静默丢弃
+        if (rtcRef.current) void rtcRef.current.addCandidate(a.candidate)
+        else pendingIceRef.current.push(a.candidate)
+        break
+      case 'state': {
+        if (a.state === 'idle') break
+        const peer = peerOf(a.peer)
+        setCallUi((prev) => {
+          const samePeer = prev?.peerDid === a.peer
+          // 视频能力取适配器真实状态：摄像头不可用降级后，后续 state 动作不得把视频按钮复活
+          const rtc = rtcRef.current
+          // 媒体尚未取到时不能把 hasVideo=false 当成摄像头不可用（startCall 会先建 RTC 再 emit state）
+          const capable = a.media !== 'video'
+            ? false
+            : rtc && rtc.mediaReady ? rtc.hasVideo : (samePeer ? (prev?.hasVideo ?? true) : true)
+          return {
+            state: a.state as CallUi['state'],
+            peerDid: a.peer,
+            peerName: peer ? contactDisplayName(peer) : shortDid(a.peer),
+            avatar: peer?.avatar,
+            role: a.role,
+            media: a.media,
+            muted: samePeer ? (prev?.muted ?? false) : false,
+            videoOn: capable && (samePeer ? (prev?.videoOn ?? true) : true),
+            hasVideo: capable,
+            startedAt: a.state === 'in-call' ? Date.now() : (samePeer ? (prev?.startedAt ?? 0) : 0),
+          }
+        })
+        break
+      }
+      case 'ended':
+        rtcRef.current?.close()
+        rtcRef.current = null
+        pendingIceRef.current = []
+        setCallUi(null)
+        showToast(describeCall(a.reason, a.durationMs, a.media))
+        break
+      case 'error':
+        showToast(a.message)
+        break
+    }
+  }
+
+  /** 收到通话信令：交状态机，不落时间线 */
+  function handleCallSignal(body: PlainMessage) {
+    const s = body.callSignal
+    const call = callRef.current
+    if (!s || !call) return
+    if (body.kind === 'call-offer') {
+      // 来电先建媒体适配器：振铃期间 trickling 的远端候选才能进 WebRtcCall 的缓冲，接听后直接用
+      ensureRtc()
+      call.onOffer(body.from, s)
+    } else if (body.kind === 'call-answer') call.onAnswer(body.from, s)
+    else if (body.kind === 'call-ice') call.onIce(body.from, s)
+    else if (body.kind === 'call-bye') call.onBye(body.from, s)
+    else if (body.kind === 'call-busy') call.onBusy(body.from, s)
+  }
+
+  /** Android 运行时权限：录音（必须）+ 摄像头（视频通话）；iOS 由系统在首次取媒体时弹窗（Info.plist 已配用途说明） */
+  async function requestCallPermissions(media: CallMedia): Promise<boolean> {
+    if (Platform.OS !== 'android') return true
+    const perms = [PermissionsAndroid.PERMISSIONS.RECORD_AUDIO]
+    if (media === 'video') perms.push(PermissionsAndroid.PERMISSIONS.CAMERA)
+    try {
+      const res = await PermissionsAndroid.requestMultiple(perms)
+      return perms.every((p) => res[p] === PermissionsAndroid.RESULTS.GRANTED)
+    } catch {
+      return false
+    }
+  }
+
+  async function startCall(media: CallMedia) {
+    const peer = activeChat
+    if (!identity || !peer) return
+    if (!rtcCapable()) {
+      showToast('当前环境不支持通话，可发送语音消息')
+      return
+    }
+    if (callRef.current?.busy) {
+      showToast('已有通话进行中')
+      return
+    }
+    if (!await requestCallPermissions(media)) {
+      showToast(media === 'video' ? '需要麦克风与摄像头权限才能通话' : '需要麦克风权限才能通话')
+      return
+    }
+    ensureRtc()
+    callRef.current?.startCall(peer.did, media)
+  }
+
+  async function acceptCall() {
+    const ok = await requestCallPermissions(callUi?.media ?? 'audio')
+    if (!ok) {
+      showToast('需要麦克风权限才能接听')
+      callRef.current?.reject()
+      return
+    }
+    callRef.current?.accept()
+  }
+
+  function toggleMute() {
+    const rtc = rtcRef.current
+    if (!rtc || !callUi) return
+    const next = !callUi.muted
+    rtc.setMicEnabled(!next)
+    setCallUi((p) => (p ? { ...p, muted: next } : p))
+  }
+
+  function toggleVideo() {
+    const rtc = rtcRef.current
+    if (!rtc || !rtc.hasVideo) return
+    const next = !rtc.isVideoEnabled
+    rtc.setVideoEnabled(next)
+    setCallUi((p) => (p ? { ...p, videoOn: next } : p))
+  }
+
+  async function switchCamera() {
+    const ok = await rtcRef.current?.switchCamera()
+    if (ok === false) showToast('设备不支持切换摄像头')
+  }
+
   function openAlias(c: Contact) {
     setAliasTarget(c)
     setAliasDraft(c.alias && c.alias !== shortDid(c.did) ? c.alias : '')
@@ -814,6 +1062,12 @@ export default function App() {
       }
       transport.current?.stop()
       transport.current = null
+      callRef.current?.hangup()
+      callRef.current = null
+      rtcRef.current?.close()
+      rtcRef.current = null
+      pendingIceRef.current = []
+      setCallUi(null)
       identityRef.current = null
       contactsRef.current = []
       setIdentity(null)
@@ -988,16 +1242,20 @@ export default function App() {
               return (
                 <Fragment key={m.id}>
                   {showTime ? <Text style={styles.dayChip}>{timeChipOf(m.ts)}</Text> : null}
-                  <View style={[styles.bubble, m.direction === 'out' ? styles.bubbleOut : styles.bubbleIn]}>
-                    {img ? (
-                      <>
-                        <Image source={{ uri: img.uri }} style={styles.mediaImg} resizeMode="contain" />
-                        {img.caption ? <Text style={styles.msgText}>{img.caption}</Text> : null}
-                      </>
-                    ) : (
-                      <Text style={styles.msgText}>{plain[m.id] ?? '…'}</Text>
-                    )}
-                  </View>
+                  {m.envelope.kind === 'call' ? (
+                    <Text style={styles.callLine}>{plain[m.id] ?? ''}</Text>
+                  ) : (
+                    <View style={[styles.bubble, m.direction === 'out' ? styles.bubbleOut : styles.bubbleIn]}>
+                      {img ? (
+                        <>
+                          <Image source={{ uri: img.uri }} style={styles.mediaImg} resizeMode="contain" />
+                          {img.caption ? <Text style={styles.msgText}>{img.caption}</Text> : null}
+                        </>
+                      ) : (
+                        <Text style={styles.msgText}>{plain[m.id] ?? '…'}</Text>
+                      )}
+                    </View>
+                  )}
                 </Fragment>
               )
             })}
@@ -1398,9 +1656,17 @@ export default function App() {
             <ScrollView style={{ width: '100%' }} contentContainerStyle={{ alignItems: 'center' }}>
               {!mediaFile ? (
                 <>
-                  <Text style={styles.h2}>发送媒体消息</Text>
-                  <Text style={[styles.muted, { textAlign: 'center' }]}>附件加密后随消息端到端传输，仅收发双方能解开，不经任何服务器存储；单个附件上限 10MB。</Text>
+                  <Text style={styles.h2}>更多功能</Text>
+                  <Text style={[styles.muted, { textAlign: 'center' }]}>附件端到端加密传输，单个上限 10MB；通话为点对点直连，不经服务器中转。</Text>
                   <View style={styles.attachGrid}>
+                    <TouchableOpacity style={styles.attachTile} onPress={() => { setMediaOpen(false); void startCall('audio') }}>
+                      <Text style={{ fontSize: 22 }}>📞</Text>
+                      <Text style={styles.btnText}>语音通话</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.attachTile} onPress={() => { setMediaOpen(false); void startCall('video') }}>
+                      <Text style={{ fontSize: 22 }}>📹</Text>
+                      <Text style={styles.btnText}>视频通话</Text>
+                    </TouchableOpacity>
                     <TouchableOpacity style={styles.attachTile} onPress={() => void pickMedia('image')}>
                       <Text style={{ fontSize: 22 }}>🖼️</Text>
                       <Text style={styles.btnText}>照片</Text>
@@ -1525,6 +1791,25 @@ export default function App() {
           </View>
         </View>
       </Modal>
+
+      {callUi && (
+        <CallOverlay
+          ui={callUi}
+          localStream={rtcRef.current?.localStream ?? null}
+          remoteStream={rtcRef.current?.remoteStream ?? null}
+          onAccept={acceptCall}
+          onReject={() => callRef.current?.reject()}
+          onHangup={() => callRef.current?.hangup()}
+          onToggleMute={toggleMute}
+          onToggleVideo={toggleVideo}
+          onSwitchCamera={() => void switchCamera()}
+        />
+      )}
+      {toast && (
+        <View style={styles.toast} pointerEvents="none">
+          <Text style={styles.toastText}>{toast.msg}</Text>
+        </View>
+      )}
     </SafeAreaView>
   )
 }
@@ -1600,7 +1885,18 @@ const styles = StyleSheet.create({
   /* 媒体消息与发送弹层 */
   mediaImg: { width: 220, height: 160, borderRadius: 10, marginBottom: 6, backgroundColor: 'rgba(0,0,0,0.25)' },
   mediaPreview: { width: '100%', height: 200, borderRadius: 12, marginBottom: 8, backgroundColor: 'rgba(0,0,0,0.25)' },
-  attachGrid: { flexDirection: 'row', gap: 10, width: '100%', marginVertical: 12 },
-  attachTile: { flex: 1, borderWidth: 1, borderColor: 'rgba(244,237,225,0.15)', borderRadius: 14, paddingVertical: 18, alignItems: 'center', gap: 6 },
+  attachGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', width: '100%', marginVertical: 12 },
+  attachTile: { width: '31.5%', borderWidth: 1, borderColor: 'rgba(244,237,225,0.15)', borderRadius: 14, paddingVertical: 18, alignItems: 'center', gap: 6 },
   attachFileCard: { flexDirection: 'row', alignItems: 'center', gap: 12, width: '100%', backgroundColor: 'rgba(255,255,255,0.05)', borderWidth: 1, borderColor: 'rgba(244,237,225,0.1)', borderRadius: 14, padding: 14, marginBottom: 8 },
+  /* 通话时间线条目（与 web .call-line 同口径：居中、弱化、无方向感） */
+  callLine: {
+    alignSelf: 'center', fontSize: 12, color: '#9e9587', textAlign: 'center',
+    marginTop: 6, marginBottom: 10, paddingHorizontal: 12,
+  },
+  /* 一次性轻提示（通话结束原因 / 呼叫失败等） */
+  toast: {
+    position: 'absolute', bottom: 96, alignSelf: 'center', maxWidth: '86%',
+    backgroundColor: 'rgba(0,0,0,0.82)', borderRadius: 12, paddingHorizontal: 16, paddingVertical: 10,
+  },
+  toastText: { color: '#f2ede3', fontSize: 13, textAlign: 'center' },
 })
