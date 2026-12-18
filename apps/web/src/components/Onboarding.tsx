@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { passwordStrengthError } from '@nexuschat/core/applock'
 import { createIdentity, identityFromMnemonic, type IdentityMaterial } from '@nexuschat/core/identity'
 import { t } from '../i18n'
+import { MnemonicWords } from './MnemonicWords'
 
 type Step = 'welcome' | 'create' | 'import' | 'lock'
 
@@ -94,11 +95,7 @@ export function Onboarding({ onReady, onBack }: {
           <p>{t('按顺序抄写全部 12 个单词。任何人拿到它都能冒充你。')}</p>
         </div>
         <div className="card">
-          <div className="word-grid">
-            {mnemonic.split(' ').map((w, i) => (
-              <div className="word" key={`${w}-${i}`}><span className="muted">{i + 1}.</span> {w}</div>
-            ))}
-          </div>
+          <MnemonicWords mnemonic={mnemonic} numbered />
           <div className="warn-box">
             {t('警告：退出登录后本机聊天记录会被永久销毁；若同时丢失助记词，联系人与身份将无法恢复。')}
           </div>

@@ -5,6 +5,7 @@ import { Onboarding } from './components/Onboarding'
 import { ParticleQr } from './components/ParticleQr'
 import { QrScanner } from './components/QrScanner'
 import { CallOverlay, type CallUi } from './components/CallOverlay'
+import { MnemonicWords } from './components/MnemonicWords'
 import { CallSession, type CallAction } from '@nexuschat/core/call'
 import { WebRtcCall } from './call-rtc'
 import { createBackup, importBackup, recordToStored } from '@nexuschat/core/backup'
@@ -75,15 +76,19 @@ const fmtVoice = (ms: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
-function dayLabel(ts: number) {
+/** 微信式居中时间点：同一时间段只在开头显示一次（与上一条间隔 5 分钟即新段） */
+const TIME_SEGMENT_GAP_MS = 5 * 60 * 1000
+function timeChipOf(ts: number) {
   const d = new Date(ts)
   const now = new Date()
   const same = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
   const yest = new Date(now)
   yest.setDate(now.getDate() - 1)
-  if (same(d, now)) return t('今天')
-  if (same(d, yest)) return t('昨天')
-  return t('{month}月{day}日', { month: d.getMonth() + 1, day: d.getDate() })
+  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  if (same(d, now)) return hm
+  if (same(d, yest)) return t('昨天 {hm}', { hm })
+  if (d.getFullYear() === now.getFullYear()) return t('{month}月{day}日 {hm}', { month: d.getMonth() + 1, day: d.getDate(), hm })
+  return t('{year}年{month}月{day}日 {hm}', { year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(), hm })
 }
 
 /** 单个附件上限：附件随信封端到端内联传输（与语音同通道），太大顶不住传输与本机存储 */
@@ -193,10 +198,6 @@ function notifySystem(title: string, body: string) {
       void Notification.requestPermission().catch(() => { /* 用户拒绝也不打断 */ })
     }
   } catch { /* 老 WebView 无 Notification：未读角标与提示音兜底 */ }
-}
-
-function notifyKindOf(kind: PlainMessage['kind']): string {
-  return kind === 'hello' ? t('打招呼') : kind === 'voice' ? t('加密语音') : kind === 'media' ? t('加密附件') : kind === 'tx' ? t('交易请求') : kind === 'call' ? t('语音通话') : t('端到端密文')
 }
 
 export default function App() {
@@ -1426,12 +1427,14 @@ export default function App() {
         <div className="content chat-content" ref={chatScroll}>
           <div className="messages">
             {messages.filter((m) => m.chatDid === activeChat.did).map((m, idx, arr) => {
-              const day = dayLabel(m.ts)
-              const showDay = idx === 0 || dayLabel(arr[idx - 1].ts) !== day
+              const prev = arr[idx - 1]
+              const showTime = idx === 0
+                || m.ts - prev.ts >= TIME_SEGMENT_GAP_MS
+                || new Date(m.ts).toDateString() !== new Date(prev.ts).toDateString()
               const mv = mediaViews[m.id]
               return (
                 <Fragment key={m.id}>
-                  {showDay && <div className="day-divider">{day}</div>}
+                  {showTime && <div className="day-divider">{timeChipOf(m.ts)}</div>}
                   {m.envelope.kind === 'call' ? (
                     <div className="call-line">{plain[m.id] ?? ''}</div>
                   ) : (
@@ -1461,7 +1464,6 @@ export default function App() {
                         <div>{plain[m.id] ?? '…'}</div>
                       )}
                       {m.mediaCid && <div className="small mono muted" style={{ marginTop: 6 }}>CID {m.mediaCid.slice(0, 20)}…</div>}
-                      <div className="msg-time">{timeOf(m.ts)} · {notifyKindOf(m.envelope.kind)}{m.direction === 'out' && m.status === 'delivered' ? t(' · 已送达') : ''}</div>
                     </div>
                   </div>
                   )}
@@ -1799,12 +1801,8 @@ export default function App() {
                     <div className="title-line">{t('助记词')}</div>
                     <button className="btn slim" onClick={() => setShowMnemonic((v) => !v)}>{showMnemonic ? t('隐藏') : t('显示')}</button>
                   </div>
-                  <p className="muted small">{t('仅在本次会话可查看。任何人拿到它都能冒充你，请勿截图或转发。')}</p>
-                  <div className="word-grid">
-                    {identity.mnemonic.split(' ').map((w, i) => (
-                      <div className="word" key={i}>{showMnemonic ? w : '••••'}</div>
-                    ))}
-                  </div>
+                  <p className="muted small">{t('仅在本次会话可查看。任何人拿到它都能冒充你。')}</p>
+                  <MnemonicWords mnemonic={identity.mnemonic} revealed={showMnemonic} />
                 </div>
               )}
               <div className="card">

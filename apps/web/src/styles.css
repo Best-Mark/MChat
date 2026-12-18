@@ -215,6 +215,15 @@ label { font-size: 12px; color: var(--muted); display: block; margin: 10px 0 6px
   background: var(--field-bg); border: 1px solid var(--line); border-radius: 10px;
   padding: 9px 6px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums;
 }
+/* 助记词防截屏：禁选中/拖拽（右键在组件里禁），失焦遮挡层 */
+.mnemonic-guard {
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+.mnemonic-mask {
+  width: 100%; margin: 14px 0; padding: 22px 12px;
+  background: var(--field-bg); border: 1px dashed var(--line); border-radius: 12px;
+  color: var(--muted); font-size: 12px; cursor: pointer;
+}
 .warn-box {
   border: 1px solid rgba(212,174,107,.35); background: rgba(212,174,107,.08);
   border-radius: 14px; padding: 12px 14px; color: var(--warn); font-size: 12px; line-height: 1.6;
@@ -272,7 +281,6 @@ label { font-size: 12px; color: var(--muted); display: block; margin: 10px 0 6px
   white-space: pre-wrap;
 }
 .msg.out .bubble { background: linear-gradient(135deg, rgba(201,164,104,.18), rgba(201,164,104,.08)); border-color: rgba(201,164,104,.3); border-radius: 16px 16px 4px 16px; }
-.msg-time { font-size: 10px; color: var(--muted); margin-top: 5px; }
 /* 会话窗口：消息区独立滚动，输入区常驻底部（tabbar 隐藏，不再让位） */
 .content.chat-content { padding-bottom: 8px; }
 .input-zone {

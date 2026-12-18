@@ -28,6 +28,10 @@ export const EN: Record<string, string> = {
   'iOS 端': 'iOS',
   '{done} 已下载…': '{done} downloaded…',
   '{month}月{day}日': '{month}/{day}',
+  '{month}月{day}日 {hm}': '{month}/{day} {hm}',
+  '{year}年{month}月{day}日 {hm}': '{year}/{month}/{day} {hm}',
+  '昨天 {hm}': 'Yesterday {hm}',
+  '已自动遮挡防止截屏 · 点击重新显示': 'Hidden to prevent screenshots · tap to show again',
   '{name} 发来消息 · 未添加为联系人': '{name} sent a message · not added as contact',
   '{name} 把你添加为联系人': '{name} added you as a contact',
   '{name} 把你添加为联系人了': '{name} added you as a contact',
@@ -53,8 +57,8 @@ export const EN: Record<string, string> = {
   '中心服务器': 'Central servers',
   '为所有人而造的': 'Built for everyone',
   '交易请求': 'Transaction request',
-  '仅在本次会话可查看。任何人拿到它都能冒充你，请勿截图或转发。':
-    'Visible only in this session. Anyone who obtains it can impersonate you — do not screenshot or forward.',
+  '仅在本次会话可查看。任何人拿到它都能冒充你。':
+    'Visible only in this session. Anyone who obtains it can impersonate you.',
   '今天': 'Today',
   '从文件导入备份': 'Import backup from file',
   '会话': 'Chats',
