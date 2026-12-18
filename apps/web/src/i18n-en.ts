@@ -428,7 +428,6 @@ export const EN: Record<string, string> = {
     'Signing out clears all local messages and media caches, keeping only identity and contacts. After signing in with your mnemonic again, contacts remain but chats are empty.',
   '退出即销毁': 'Destroy on exit',
   '退出登录': 'Sign out',
-  '退出登录 · 销毁本机聊天记录': 'Sign out · destroy local chat history',
   '配对码': 'Pairing code',
   '配置服务返回 {status}': 'Config service returned {status}',
   '重新识别': 'Scan again',

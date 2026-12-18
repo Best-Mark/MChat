@@ -1845,7 +1845,7 @@ export default function App() {
               </button>
 
               <div className="section-title">{t('账号')}</div>
-              <button className="btn danger" onClick={() => setSheet('logout')}>{t('退出登录 · 销毁本机聊天记录')}</button>
+              <button className="btn danger" onClick={() => setSheet('logout')}>{t('退出登录')}</button>
               <p className="muted small" style={{ lineHeight: 1.7, marginTop: 16 }}>
                 {t('退出会清空本机的全部消息与媒体缓存，仅保留身份和联系人。重新输入助记词登录后，联系人仍在，但聊天记录为空。')}
               </p>

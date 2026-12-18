@@ -1121,7 +1121,7 @@ export default function App() {
               </TouchableOpacity>
 
               <Text style={styles.section}>账号</Text>
-              <TouchableOpacity style={styles.danger} onPress={logout}><Text style={styles.primaryText}>退出登录 · 销毁本机聊天记录</Text></TouchableOpacity>
+              <TouchableOpacity style={styles.danger} onPress={logout}><Text style={styles.primaryText}>退出登录</Text></TouchableOpacity>
             </>
           )}
           {screen === 'backup' && (
