@@ -401,7 +401,7 @@ export const EN: Record<string, string> = {
   '身份清除失败（{msg}），请再次点击重试': 'Failed to clear identity ({msg}) — tap again to retry',
   '输入 12 或 24 个单词，用空格分隔。恢复身份不会恢复任何聊天记录。':
     'Enter 12 or 24 words separated by spaces. Restoring identity does not restore any chat history.',
-  '输入加密消息…（回车换行）': 'Type an encrypted message… (Enter for new line)',
+  '输入消息…': 'Type a message…',
   '输入本地密码': 'Enter local password',
   '输入本地密码解锁': 'Enter local password to unlock',
   '返回': 'Back',

@@ -967,7 +967,7 @@ export default function App() {
             })}
           </ScrollView>
           <View style={styles.composer}>
-            <TextInput style={styles.input} value={draft} onChangeText={setDraft} placeholder="输入加密消息…" placeholderTextColor="#9e9587" />
+            <TextInput style={styles.input} value={draft} onChangeText={setDraft} placeholder="输入消息…" placeholderTextColor="#9e9587" />
             {draft.trim() ? (
               <TouchableOpacity style={styles.primarySmall} disabled={busy} onPress={() => void sendText()}><Text style={styles.primaryText}>发送</Text></TouchableOpacity>
             ) : (
