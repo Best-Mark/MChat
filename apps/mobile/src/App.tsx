@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  ActivityIndicator, Alert, Clipboard, Image, Linking, Modal, SafeAreaView, ScrollView, StatusBar, StyleSheet,
+  ActivityIndicator, Alert, AppState, Clipboard, Image, Linking, Modal, SafeAreaView, ScrollView, StatusBar, StyleSheet,
   Text, TextInput, TouchableOpacity, View,
 } from 'react-native'
 import DocumentPicker from 'react-native-document-picker'
@@ -54,7 +54,40 @@ const plainLabel = (body: PlainMessage) => {
   return body.text ?? ''
 }
 
-const kindTagOf = (kind: string) => (kind === 'hello' ? '打招呼' : kind === 'text' ? '端到端密文' : kind === 'voice' ? '加密语音' : '加密附件')
+/** 微信式居中时间点：同一时间段只在开头显示一次（与上一条间隔 5 分钟即新段），与 Web 同口径 */
+const TIME_SEGMENT_GAP_MS = 5 * 60 * 1000
+function timeChipOf(ts: number) {
+  const d = new Date(ts)
+  const now = new Date()
+  const same = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+  const yest = new Date(now)
+  yest.setDate(now.getDate() - 1)
+  const hm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  if (same(d, now)) return hm
+  if (same(d, yest)) return `昨天 ${hm}`
+  if (d.getFullYear() === now.getFullYear()) return `${d.getMonth() + 1}月${d.getDate()}日 ${hm}`
+  return `${d.getFullYear()}年${d.getMonth() + 1}月${d.getDate()}日 ${hm}`
+}
+
+/** 助记词展示区（防截屏）：切后台/失活立即遮挡，回前台需手动点开；RN Text 默认不可选中复制 */
+function MnemonicWords({ mnemonic, revealed = true, numbered = false }: { mnemonic: string; revealed?: boolean; numbered?: boolean }) {
+  const [masked, setMasked] = useState(false)
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => { if (s !== 'active') setMasked(true) })
+    return () => sub.remove()
+  }, [])
+  if (!revealed) {
+    return <View>{mnemonic.split(' ').map((_, i) => <Text key={i} style={styles.word}>••••</Text>)}</View>
+  }
+  if (masked) {
+    return (
+      <TouchableOpacity onPress={() => setMasked(false)}>
+        <Text style={styles.mnemMask}>已自动遮挡防止截屏 · 点击重新显示</Text>
+      </TouchableOpacity>
+    )
+  }
+  return <View>{mnemonic.split(' ').map((w, i) => <Text key={i} style={styles.word}>{numbered ? `${i + 1}. ` : ''}{w}</Text>)}</View>
+}
 
 /** 图片附件 → dataURI（RN <Image> 直接渲染，零额外依赖） */
 const imageRefOf = (body: PlainMessage): { uri: string; caption?: string } | undefined => {
@@ -850,7 +883,7 @@ export default function App() {
               <Text style={styles.h2}>你的身份助记词</Text>
               <Text style={styles.lead}>按顺序抄写全部 12 个单词。任何人拿到它都能冒充你。</Text>
               <View style={styles.card}>
-                {mnemonic.split(' ').map((w, i) => <Text key={i} style={styles.word}>{i + 1}. {w}</Text>)}
+                <MnemonicWords mnemonic={mnemonic} numbered />
               </View>
               <TouchableOpacity style={styles.btn} onPress={() => setConfirmed(!confirmed)}>
                 <Text style={styles.btnText}>{confirmed ? '✓ 我已安全保存助记词' : '○ 我已安全保存助记词'}</Text>
@@ -946,25 +979,31 @@ export default function App() {
             contentContainerStyle={styles.chat}
             onContentSizeChange={() => chatScrollRef.current?.scrollToEnd({ animated: true })}
           >
-            {messages.filter((m) => m.chatDid === activeChat.did).map((m) => {
+            {messages.filter((m) => m.chatDid === activeChat.did).map((m, idx, arr) => {
               const img = mediaImgs[m.id]
+              const prev = arr[idx - 1]
+              const showTime = idx === 0
+                || m.ts - prev.ts >= TIME_SEGMENT_GAP_MS
+                || new Date(m.ts).toDateString() !== new Date(prev.ts).toDateString()
               return (
-                <View key={m.id} style={[styles.bubble, m.direction === 'out' ? styles.bubbleOut : styles.bubbleIn]}>
-                  {img ? (
-                    <>
-                      <Image source={{ uri: img.uri }} style={styles.mediaImg} resizeMode="contain" />
-                      {img.caption ? <Text style={styles.msgText}>{img.caption}</Text> : null}
-                    </>
-                  ) : (
-                    <Text style={styles.msgText}>{plain[m.id] ?? '…'}</Text>
-                  )}
-                  <Text style={styles.tiny}>{timeOf(m.ts)} · {kindTagOf(m.envelope.kind)}</Text>
-                </View>
+                <Fragment key={m.id}>
+                  {showTime ? <Text style={styles.dayChip}>{timeChipOf(m.ts)}</Text> : null}
+                  <View style={[styles.bubble, m.direction === 'out' ? styles.bubbleOut : styles.bubbleIn]}>
+                    {img ? (
+                      <>
+                        <Image source={{ uri: img.uri }} style={styles.mediaImg} resizeMode="contain" />
+                        {img.caption ? <Text style={styles.msgText}>{img.caption}</Text> : null}
+                      </>
+                    ) : (
+                      <Text style={styles.msgText}>{plain[m.id] ?? '…'}</Text>
+                    )}
+                  </View>
+                </Fragment>
               )
             })}
           </ScrollView>
           <View style={styles.composer}>
-            <TextInput style={styles.input} value={draft} onChangeText={setDraft} placeholder="输入消息…" placeholderTextColor="#9e9587" />
+            <TextInput style={[styles.input, styles.composerInput]} value={draft} onChangeText={setDraft} placeholder="输入消息…" placeholderTextColor="#9e9587" multiline />
             {draft.trim() ? (
               <TouchableOpacity style={styles.primarySmall} disabled={busy} onPress={() => void sendText()}><Text style={styles.primaryText}>发送</Text></TouchableOpacity>
             ) : (
@@ -1065,10 +1104,8 @@ export default function App() {
                       <Text style={styles.link}>{showMnemonic ? '隐藏' : '显示'}</Text>
                     </TouchableOpacity>
                   </View>
-                  <Text style={styles.muted}>仅在本次会话可查看。任何人拿到它都能冒充你，请勿截图或转发。</Text>
-                  {identity.mnemonic.split(' ').map((w, i) => (
-                    <Text key={i} style={styles.word}>{showMnemonic ? w : '••••'}</Text>
-                  ))}
+                  <Text style={styles.muted}>仅在本次会话可查看。任何人拿到它都能冒充你。</Text>
+                  <MnemonicWords mnemonic={identity.mnemonic} revealed={showMnemonic} />
                 </View>
               ) : null}
 
@@ -1529,7 +1566,17 @@ const styles = StyleSheet.create({
   bubbleIn: { backgroundColor: 'rgba(255,255,255,0.08)', alignSelf: 'flex-start' },
   bubbleOut: { backgroundColor: 'rgba(201,164,104,0.16)', alignSelf: 'flex-end' },
   msgText: { color: '#f2ede3', fontSize: 14 },
-  composer: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderTopColor: 'rgba(244,237,225,0.08)', borderTopWidth: 1 },
+  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, padding: 12, borderTopColor: 'rgba(244,237,225,0.08)', borderTopWidth: 1 },
+  composerInput: { flex: 1, marginBottom: 0 },
+  dayChip: {
+    alignSelf: 'center', fontSize: 11, color: '#9e9587', backgroundColor: 'rgba(255,255,255,0.06)',
+    borderWidth: 1, borderColor: 'rgba(244,237,225,0.1)', paddingHorizontal: 12, paddingVertical: 3,
+    borderRadius: 999, marginTop: 8, marginBottom: 2,
+  },
+  mnemMask: {
+    color: '#9e9587', fontSize: 12, textAlign: 'center', backgroundColor: 'rgba(0,0,0,0.3)',
+    borderWidth: 1, borderColor: 'rgba(244,237,225,0.12)', borderRadius: 10, padding: 18, marginVertical: 8,
+  },
   tabs: { flexDirection: 'row', justifyContent: 'space-around', borderTopColor: 'rgba(244,237,225,0.08)', borderTopWidth: 1, paddingVertical: 8 },
   tab: { paddingHorizontal: 10, paddingVertical: 6 },
   tabText: { color: '#9e9587', fontSize: 12 },
