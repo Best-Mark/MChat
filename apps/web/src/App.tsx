@@ -4,6 +4,9 @@ import { Landing } from './components/Landing'
 import { Onboarding } from './components/Onboarding'
 import { ParticleQr } from './components/ParticleQr'
 import { QrScanner } from './components/QrScanner'
+import { CallOverlay, type CallUi } from './components/CallOverlay'
+import { CallSession, type CallAction } from '@nexuschat/core/call'
+import { WebRtcCall } from './call-rtc'
 import { createBackup, importBackup, recordToStored } from '@nexuschat/core/backup'
 import { getDeviceAddr } from '@nexuschat/core/device'
 import {
@@ -32,7 +35,7 @@ import { bindOutbox, enqueueOutbox } from '@nexuschat/core/outbox'
 import { getBiometricStore } from '@nexuschat/core/platform'
 import { RelayTransport } from '@nexuschat/core/relay-transport'
 import { P2PTransport, type ReceivedFile, type Transport } from '@nexuschat/core/transport'
-import type { Contact, PlainMessage, StoredMessage } from '@nexuschat/core/types'
+import type { CallResult, CallSignal, Contact, PlainMessage, StoredMessage } from '@nexuschat/core/types'
 import { burnMessages, listContacts, listMessages, putContact, putMessage, setMessageStatus } from '@nexuschat/core/vault'
 import { t, getLang, setLang as setLangMod, onLangChange } from './i18n'
 import { APP_VERSION, compareVersions, downloadWithProgress, fetchSiteConfig, fmtBytes, siteConfigUrl, type SiteConfig } from './site-config'
@@ -101,6 +104,8 @@ const mediaKindOf = (mime?: string, name?: string): MediaView['kind'] => {
 const describeBody = (p: PlainMessage) => {
   if (p.kind === 'hello') return p.text || t('我把你添加为联系人了，开始加密对话吧')
   if (p.kind === 'voice') return t('[语音 {dur}]', { dur: fmtVoice(p.voice?.durationMs ?? 0) })
+  if (p.kind === 'call') return describeCall(p.call?.result ?? 'completed', p.call?.durationMs ?? 0)
+  if (p.kind.startsWith('call-')) return '' // 通话信令不进时间线
   if (p.kind === 'media') {
     const m = p.media
     if (!m) return t('[附件]')
@@ -110,6 +115,15 @@ const describeBody = (p: PlainMessage) => {
   }
   return p.text ?? ''
 }
+
+/** 通话摘要展示：双方时间线共用发起方发来的同一条记录 */
+const describeCall = (result: CallResult, durationMs: number) =>
+  result === 'completed' ? t('语音通话 · {dur}', { dur: fmtVoice(durationMs) })
+    : result === 'missed' ? t('未接来电')
+    : result === 'rejected' ? t('已拒绝')
+    : result === 'cancelled' ? t('已取消')
+    : result === 'busy' ? t('对方忙线')
+    : t('呼叫失败')
 
 const voiceUrlOf = (p: PlainMessage) =>
   p.kind === 'voice' && p.voice
@@ -177,7 +191,7 @@ function notifySystem(title: string, body: string) {
 }
 
 function notifyKindOf(kind: PlainMessage['kind']): string {
-  return kind === 'hello' ? t('打招呼') : kind === 'voice' ? t('加密语音') : kind === 'media' ? t('加密附件') : kind === 'tx' ? t('交易请求') : t('端到端密文')
+  return kind === 'hello' ? t('打招呼') : kind === 'voice' ? t('加密语音') : kind === 'media' ? t('加密附件') : kind === 'tx' ? t('交易请求') : kind === 'call' ? t('语音通话') : t('端到端密文')
 }
 
 export default function App() {
@@ -267,6 +281,7 @@ export default function App() {
   const bioCapable = getBiometricStore() !== null
   /** 按住说话需要浏览器录音能力 */
   const voiceCapable = typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
+  const callCapable = typeof RTCPeerConnection !== 'undefined' && !!navigator.mediaDevices?.getUserMedia
 
   const transport = useRef<Transport | null>(null)
   const identityRef = useRef<IdentityMaterial | null>(null)
@@ -287,6 +302,20 @@ export default function App() {
     setLangTick((n) => n + 1)
     return onLangChange(() => setLangTick((n) => n + 1))
   }, [])
+  /** 通话：纯逻辑状态机 + WebRTC 媒体适配器（信令走消息信封，媒体走 P2P） */
+  const callRef = useRef<CallSession | null>(null)
+  const rtcRef = useRef<WebRtcCall | null>(null)
+  /** RTC 适配器尚未建立时先到的远端 ICE 候选（接听前/重建前），ensureRtc 时移交 */
+  const pendingIceRef = useRef<string[]>([])
+  const [callUi, setCallUi] = useState<CallUi | null>(null)
+  /** 来电振铃：每 2 秒一响，跟随「消息提示音」开关；接听/挂断即停 */
+  useEffect(() => {
+    if (callUi?.state !== 'ringing-in') return
+    const beep = () => { if (soundPref.enabled) playBeep() }
+    beep()
+    const id = setInterval(beep, 2000)
+    return () => clearInterval(id)
+  }, [callUi?.state])
   useEffect(() => { lastReadRef.current = lastRead; localStorage.setItem('nexuschat.lastRead', JSON.stringify(lastRead)) }, [lastRead])
   useEffect(() => { activeChatRef.current = activeChat }, [activeChat])
   /** 未读总数 = 对端发来且超过已读水位的消息 */
@@ -328,7 +357,10 @@ export default function App() {
     for (const m of ms) {
       try {
         const contact = cs.find((c) => c.did === m.chatDid)
-        const peerX = m.direction === 'out' ? contact?.xPub : m.envelope.fromX
+        // 收件人公钥：out 消息看对方（未加好友时从 DID 推导，否则自己的发送记录读不回来）；in 消息信封自带
+        const peerX = m.direction === 'out'
+          ? (contact?.xPub ?? (() => { try { return contactFromDid(m.chatDid).xPub } catch { return undefined } })())
+          : m.envelope.fromX
         if (!peerX) throw new Error('no peer key')
         const p = await openMessage(m.envelope, me, peerX, contact?.edPub)
         map[m.id] = describeBody(p)
@@ -381,6 +413,10 @@ export default function App() {
         : new P2PTransport(me.did, deviceName, addr)
       transport.current = tp
       bindOutbox(tp, me.vaultKey) // ACK 出队 + 对端上线自动补发未确认信封
+      if (!callRef.current) {
+        // 通话状态机：信令经消息密文信道收发，媒体由 WebRTC 适配器接管
+        callRef.current = new CallSession({ selfDid: me.did, onAction: (a) => handleCallAction(a) })
+      }
       tp.onAck((id) => { void setMessageStatus(id, 'delivered', me.vaultKey) }) // 回执 → 已送达
       tp.onPeers((list) => setPeers(list))
       tp.onEnvelope(async (env) => {
@@ -398,6 +434,10 @@ export default function App() {
         }
         try {
           const body = await openMessage(env, self, from.xPub, from.edPub)
+          if (body.kind === 'call-offer' || body.kind === 'call-answer' || body.kind === 'call-ice' || body.kind === 'call-bye' || body.kind === 'call-busy') {
+            handleCallSignal(body) // 通话信令：进状态机，不入库、不进时间线
+            return
+          }
           const stored = toStored(env, 'in', body.media?.cid)
           await putMessage(stored, self.vaultKey)
           setMessages((prev) => [...prev, stored])
@@ -411,6 +451,12 @@ export default function App() {
           if (inActive) {
             // 正在本会话：即时算已读，不弹打扰
             setLastRead((prev) => ({ ...prev, [env.from]: Date.now() }))
+          } else if (body.kind === 'call') {
+            // 通话摘要：未接来电单独提醒；已接通/已挂断的记录不打扰（通话刚结束）
+            if (body.call?.result === 'missed') {
+              showToast(`${label} · ${t('未接来电')}`, 'ok')
+              notifySystem(t('未接来电'), `${label} · ${t('语音通话')}`)
+            }
           } else if (body.kind === 'hello') {
             showToast(t('{name} 把你添加为联系人', { name: label }), 'ok')
             notifySystem(t('新的联系人'), t('{name} 把你添加为联系人了', { name: label }))
@@ -777,6 +823,149 @@ export default function App() {
     })
   }
 
+  // ---------- 语音通话：信令走密文信封（不入补发队列），媒体走 WebRTC 直连 ----------
+
+  function peerOf(did: string): Contact | null {
+    return contactsRef.current.find((c) => c.did === did) ?? (() => { try { return contactFromDid(did) } catch { return null } })()
+  }
+
+  /** 通话信令：加密发送、不过出站队列——过期的呼叫补发只会打扰 */
+  async function sendCallSignal(to: string, kind: 'call-offer' | 'call-answer' | 'call-ice' | 'call-bye' | 'call-busy', signal: CallSignal) {
+    const self = identityRef.current
+    const peer = peerOf(to)
+    if (!self || !peer) return
+    try {
+      const body: PlainMessage = { kind, from: self.did, to, callSignal: signal, ts: Date.now() }
+      const env = await sealMessage(body, self, peer.xPub)
+      transport.current?.sendEnvelope(env)
+    } catch (e) {
+      showToast(t('呼叫失败'), 'error')
+      addLog(t('呼叫失败：{msg}', { msg: (e as Error).message }))
+    }
+  }
+
+  /** 通话摘要（仅发起方发）：普通消息落双方时间线，对端离线走补发队列 */
+  async function sendCallSummary(to: string, result: CallResult, durationMs: number, media: CallSignal['media']) {
+    const self = identityRef.current
+    const peer = peerOf(to)
+    if (!self || !peer) return
+    try {
+      const body: PlainMessage = { kind: 'call', from: self.did, to, call: { result, durationMs, media }, ts: Date.now() }
+      const env = await sealMessage(body, self, peer.xPub)
+      const stored = toStored(env, 'out')
+      await putMessage(stored, self.vaultKey)
+      await enqueueOutbox(env, self.vaultKey) // 摘要可补发：对端离线也能收到通话记录
+      transport.current?.sendEnvelope(env)
+      setMessages((prev) => [...prev, stored])
+      setPlain((prev) => ({ ...prev, [stored.id]: describeBody(body) }))
+    } catch (e) {
+      showToast(t('呼叫失败'), 'error')
+    }
+  }
+
+  function ensureRtc(): WebRtcCall {
+    if (rtcRef.current) return rtcRef.current
+    rtcRef.current = new WebRtcCall({
+      onConnected: () => callRef.current?.notifyConnected(),
+      onFailed: () => callRef.current?.notifyFailed(),
+      onLocalCandidate: (c) => callRef.current?.notifyLocalCandidate(c),
+    })
+    // 适配器建立前先到的远端候选：交给 WebRtcCall 的远端描述缓冲
+    const early = pendingIceRef.current.splice(0)
+    for (const c of early) void rtcRef.current.addCandidate(c)
+    return rtcRef.current
+  }
+
+  /** CallSession 的全部宿主动作：信令发送 / 摘要 / 媒体适配 / UI 同步 */
+  function handleCallAction(a: CallAction) {
+    switch (a.type) {
+      case 'signal':
+        void sendCallSignal(a.to, a.kind, a.signal)
+        break
+      case 'summary':
+        void sendCallSummary(a.to, a.result, a.durationMs, a.media)
+        break
+      case 'need-offer':
+        ensureRtc().startAsCaller()
+          .then((sdp) => callRef.current?.provideOffer(a.sessionId, sdp))
+          .catch(() => {
+            showToast(t('无法访问麦克风，请检查浏览器权限'), 'error')
+            callRef.current?.notifyFailed()
+          })
+        break
+      case 'need-answer':
+        ensureRtc().acceptOffer(a.sdp)
+          .then((sdp) => callRef.current?.provideAnswer(a.sessionId, sdp))
+          .catch(() => {
+            showToast(t('无法访问麦克风，请检查浏览器权限'), 'error')
+            callRef.current?.notifyFailed()
+          })
+        break
+      case 'apply-answer':
+        void rtcRef.current?.applyAnswer(a.sdp).catch(() => callRef.current?.notifyFailed())
+        break
+      case 'apply-candidate':
+        // 适配器可能尚未建立（被叫接听前）：先缓存，ensureRtc 时移交，绝不静默丢弃
+        if (rtcRef.current) void rtcRef.current.addCandidate(a.candidate)
+        else pendingIceRef.current.push(a.candidate)
+        break
+      case 'state': {
+        if (a.state === 'idle') break
+        const peer = peerOf(a.peer)
+        setCallUi((prev) => ({
+          state: a.state as CallUi['state'],
+          peerDid: a.peer,
+          peerName: peer ? contactDisplayName(peer) : shortDid(a.peer),
+          avatar: peer?.avatar,
+          role: a.role,
+          muted: prev?.peerDid === a.peer ? prev.muted : false,
+          startedAt: a.state === 'in-call' ? Date.now() : (prev?.peerDid === a.peer ? prev.startedAt : 0),
+        }))
+        break
+      }
+      case 'ended':
+        rtcRef.current?.close()
+        rtcRef.current = null
+        pendingIceRef.current = []
+        setCallUi(null)
+        showToast(describeCall(a.reason, a.durationMs), a.reason === 'completed' ? 'ok' : undefined)
+        break
+      case 'error':
+        showToast(a.message, 'error')
+        break
+    }
+  }
+
+  /** 收到通话信令：交状态机，不落时间线 */
+  function handleCallSignal(body: PlainMessage) {
+    const s = body.callSignal
+    const call = callRef.current
+    if (!s || !call) return
+    if (body.kind === 'call-offer') {
+      // 来电先建媒体适配器：振铃期间 trickling 的远端候选才能进 WebRtcCall 的缓冲，接听后直接用
+      ensureRtc()
+      call.onOffer(body.from, s)
+    } else if (body.kind === 'call-answer') call.onAnswer(body.from, s)
+    else if (body.kind === 'call-ice') call.onIce(body.from, s)
+    else if (body.kind === 'call-bye') call.onBye(body.from, s)
+    else if (body.kind === 'call-busy') call.onBusy(body.from, s)
+  }
+
+  function startVoiceCall() {
+    const peer = activeChat
+    if (!identity || !peer) return
+    if (!callCapable) {
+      showToast(t('当前环境不支持通话，可发送语音消息'), 'error')
+      return
+    }
+    if (callRef.current?.busy) {
+      showToast(t('已有通话进行中'), 'error')
+      return
+    }
+    ensureRtc()
+    callRef.current?.startCall(peer.did, 'audio')
+  }
+
   function clearMediaPick() {
     if (mediaPreview) URL.revokeObjectURL(mediaPreview.url)
     setMediaFile(null)
@@ -990,6 +1179,12 @@ export default function App() {
       setPlain({})
       setVoiceUrls({})
       identityRef.current = null
+      callRef.current?.dispose()
+      callRef.current = null
+      rtcRef.current?.close()
+      rtcRef.current = null
+      pendingIceRef.current = []
+      setCallUi(null)
       transport.current?.stop()
       transport.current = null
       contactsRef.current = []
@@ -1148,6 +1343,7 @@ export default function App() {
                 <div className="sub-line mono ellipsis">{shortDid(activeChat.did)}</div>
               </div>
             </div>
+            <button className="icon-btn" title={t('语音通话')} onClick={startVoiceCall}>📞</button>
             {!isStranger(activeChat.did) && (
               <button className="icon-btn" title={t('编辑备注')} onClick={() => openAlias(activeChat)}>✎</button>
             )}
@@ -1200,6 +1396,9 @@ export default function App() {
               return (
                 <Fragment key={m.id}>
                   {showDay && <div className="day-divider">{day}</div>}
+                  {m.envelope.kind === 'call' ? (
+                    <div className="call-line">{plain[m.id] ?? ''}</div>
+                  ) : (
                   <div className={`msg ${m.direction === 'out' ? 'out' : 'in'}`}>
                     <div className="bubble">
                       {voiceUrls[m.id] ? (
@@ -1229,6 +1428,7 @@ export default function App() {
                       <div className="msg-time">{timeOf(m.ts)} · {notifyKindOf(m.envelope.kind)}{m.direction === 'out' && m.status === 'delivered' ? t(' · 已送达') : ''}</div>
                     </div>
                   </div>
+                  )}
                 </Fragment>
               )
             })}
@@ -1974,6 +2174,20 @@ export default function App() {
           <button className="viewer-close" title={t('关闭')} onClick={() => setViewer(null)}>✕</button>
           <img src={viewer} alt="" />
         </div>
+      )}
+      {/* 通话层：来电/呼出/通话中（叠在一切弹层之上） */}
+      {callUi && (
+        <CallOverlay
+          ui={callUi}
+          onAccept={() => callRef.current?.accept()}
+          onReject={() => callRef.current?.reject()}
+          onHangup={() => callRef.current?.hangup()}
+          onToggleMute={() => {
+            const next = !callUi.muted
+            rtcRef.current?.setMicEnabled(!next)
+            setCallUi((p) => (p ? { ...p, muted: next } : p))
+          }}
+        />
       )}
       {toast && <div className={`toast ${toast.kind ?? ''}`}>{toast.text}</div>}
     </div>

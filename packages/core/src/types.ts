@@ -1,6 +1,23 @@
+/** 通话媒体类型：P1 仅音频；video 为后续视频通话预留 */
+export type CallMedia = 'audio' | 'video'
+/** 通话结局（时间线条目展示依据） */
+export type CallResult = 'completed' | 'missed' | 'rejected' | 'cancelled' | 'failed' | 'busy'
+/** 通话信令载荷：SDP/ICE 走消息信封（端到端加密 + Ed25519 签名），媒体流走 WebRTC 直连 */
+export type CallSignal = {
+  /** 会话 id：一通呼叫一个，信令与摘要共用 */
+  sessionId: string
+  media: CallMedia
+  /** call-offer / call-answer 的 SDP */
+  sdp?: string
+  /** call-ice 的 ICE 候选（JSON 序列化的 RTCIceCandidateInit） */
+  candidate?: string
+  /** call-bye 的结束原因 */
+  reason?: CallResult
+}
+
 export type PlainMessage = {
-  /** hello = 添加联系人时的握手消息（对方未加你时也能看到并回加）；其余为常规消息 */
-  kind: 'text' | 'media' | 'voice' | 'tx' | 'hello'
+  /** hello = 添加联系人时的握手消息（对方未加你时也能看到并回加）；call-* = 通话信令（不落时间线）；call = 通话摘要（进时间线）；其余为常规消息 */
+  kind: 'text' | 'media' | 'voice' | 'tx' | 'hello' | 'call-offer' | 'call-answer' | 'call-ice' | 'call-bye' | 'call-busy' | 'call'
   from: string
   to: string
   text?: string
@@ -28,6 +45,10 @@ export type PlainMessage = {
     memo?: string
     status: string
   }
+  /** 通话信令载荷（kind 为 call-* 时必填） */
+  callSignal?: CallSignal
+  /** 通话摘要载荷（kind 为 call 时必填）：双方时间线共用这一条记录 */
+  call?: { result: CallResult; durationMs: number; media: CallMedia }
   ts: number
 }
 

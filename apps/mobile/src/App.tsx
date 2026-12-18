@@ -183,7 +183,10 @@ export default function App() {
     for (const m of ms) {
       try {
         const contact = cs.find((c) => c.did === m.chatDid)
-        const peerX = m.direction === 'out' ? contact?.xPub : m.envelope.fromX
+        // 收件人公钥：out 消息看对方（未加好友时从 DID 推导，否则自己的发送记录读不回来）；in 消息信封自带
+        const peerX = m.direction === 'out'
+          ? (contact?.xPub ?? (() => { try { return contactFromDid(m.chatDid).xPub } catch { return undefined } })())
+          : m.envelope.fromX
         if (!peerX) throw new Error('no peer key')
         const body = await openMessage(m.envelope, me, peerX, contact?.edPub)
         map[m.id] = plainLabel(body)
