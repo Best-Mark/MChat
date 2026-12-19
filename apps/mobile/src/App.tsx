@@ -148,6 +148,8 @@ export default function App() {
   const [pair, setPair] = useState<TransferPairing | null>(null)
   const [pairInput, setPairInput] = useState('')
   const [identityOpen, setIdentityOpen] = useState(false)
+  /** 项目说明（与网页落地页同内容）：只在「我的 → 关于」里，其余界面直接使用 */
+  const [aboutOpen, setAboutOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [log, setLog] = useState<string[]>([])
   const [locked, setLocked] = useState(false)
@@ -1402,6 +1404,15 @@ export default function App() {
               </TouchableOpacity>
 
               <Text style={styles.section}>关于</Text>
+              <TouchableOpacity style={styles.card} onPress={() => setAboutOpen(true)}>
+                <View style={styles.rowBetween}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.title}>关于 NexusChat</Text>
+                    <Text style={styles.muted}>项目精神 · 技术基础 · 恒久原则</Text>
+                  </View>
+                  <Text style={styles.link}>›</Text>
+                </View>
+              </TouchableOpacity>
               <TouchableOpacity style={styles.card} onPress={checkUpdate} disabled={updateBusy}>
                 <View style={styles.rowBetween}>
                   <View style={{ flex: 1 }}>
@@ -1755,6 +1766,67 @@ export default function App() {
               <Text style={styles.primaryText}>{lockBusy ? '保存中…' : '保存'}</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.btn} onPress={() => setProfileOpen(false)}><Text style={styles.btnText}>取消</Text></TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal visible={aboutOpen} transparent animationType="slide" onRequestClose={() => setAboutOpen(false)}>
+        <View style={styles.modalMask}>
+          <View style={[styles.modal, { maxHeight: '88%' }]}>
+            <ScrollView style={{ width: '100%' }} contentContainerStyle={{ alignItems: 'stretch' }}>
+              <Text style={styles.h2}>关于 NexusChat</Text>
+              <Text style={styles.muted}>NexusChat 是一个去中心化的加密通讯项目：助记词就是身份，消息端到端加密并附带防篡改签名，聊天记录只存在于你自己的设备上。数字隐私是人的尊严在数字时代的延伸，通讯自由由密码学守护，数据主权归还每一个人。</Text>
+
+              <Text style={styles.section}>项目精神</Text>
+              <Text style={styles.muted}>精神力驱动，数字隐私为纲。通讯自由是人类文明的古老理想，数字时代守护它的不是承诺，而是密码学。NexusChat 不为商业、不为流量，只为让每一段对话只属于对话双方——数字隐私不是一项功能，而是人的尊严在数字世界的延伸。</Text>
+
+              <Text style={styles.section}>技术基础</Text>
+              <View style={styles.card}>
+                <Text style={styles.title}>端到端加密</Text>
+                <Text style={styles.muted}>消息在发送方设备加密、接收方设备解密，内容只对通信双方可见。</Text>
+              </View>
+              <View style={styles.card}>
+                <Text style={styles.title}>密钥即身份</Text>
+                <Text style={styles.muted}>助记词是唯一身份凭证，身份完全由你自己掌控，谁也拿不走、谁也封不掉。</Text>
+              </View>
+              <View style={styles.card}>
+                <Text style={styles.title}>本地优先</Text>
+                <Text style={styles.muted}>聊天记录只存本机，随开随读、离线可用；退出即焚可随时销毁，联系人完整保留。</Text>
+              </View>
+              <View style={styles.card}>
+                <Text style={styles.title}>防篡改签名</Text>
+                <Text style={styles.muted}>每条消息附带 Ed25519 签名，接收方可以确信内容真实完整。</Text>
+              </View>
+
+              <Text style={styles.section}>技术路线</Text>
+              <Text style={styles.muted}>项目以去中心化架构持续演进：中继节点仅转发密文、全程零存储，网络中的任何单点都无法窥探或控制通讯；全部源代码开放在 GitHub，以可审计、可自行构建的方式赢得信任。「助记词即身份」的密钥体系为将来的主流扩展留好了位置——包括数字货币在内的新场景，都可以在坚持隐私与安全的前提下接入。一切扩展遵循同一把标尺：以隐私与安全为先，以人的尊严为本。</Text>
+
+              <Text style={styles.section}>恒久原则</Text>
+              <View style={styles.card}>
+                <Text style={styles.title}>永久免费</Text>
+                <Text style={styles.muted}>全部功能免费开放，完整体验人人平等、始终如一。</Text>
+              </View>
+              <View style={styles.card}>
+                <Text style={styles.title}>纯净专注</Text>
+                <Text style={styles.muted}>干净专注的通讯空间，注意力完全属于对话本身。</Text>
+              </View>
+              <View style={styles.card}>
+                <Text style={styles.title}>精神力驱动</Text>
+                <Text style={styles.muted}>非商业运营，不为流量所动，由社区共识与人类共同利益守护。</Text>
+              </View>
+              <View style={styles.card}>
+                <Text style={styles.title}>面向长久</Text>
+                <Text style={styles.muted}>架构持续精简，只保留经得起时间检验的设计，向漫长的时间负责。</Text>
+              </View>
+
+              <Text style={styles.section}>社区 · 属于全人类的项目</Text>
+              <Text style={styles.muted}>数字隐私属于全人类，这项工程也属于全人类。开发者、设计师、译者、每一位使用者，都可以留下意见、提交代码、翻译文档。项目在 GitHub 上完全开放，以共识与时间浇灌，为人类文明的数字未来留存一片私密空间。</Text>
+              <TouchableOpacity style={styles.btn} onPress={() => void Linking.openURL('https://github.com/Best-Mark/MChat').catch(() => notify('无法打开链接', '请稍后重试'))}>
+                <Text style={styles.btnText}>查看源代码 · GitHub</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.primary} onPress={() => setAboutOpen(false)}><Text style={styles.primaryText}>完成</Text></TouchableOpacity>
+            </ScrollView>
           </View>
         </View>
       </Modal>

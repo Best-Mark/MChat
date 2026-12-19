@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { Landing } from './components/Landing'
+import { ProjectAbout } from './components/ProjectAbout'
 import { Onboarding } from './components/Onboarding'
 import { ParticleQr } from './components/ParticleQr'
 import { QrScanner } from './components/QrScanner'
@@ -44,6 +45,13 @@ import { APP_VERSION, compareVersions, downloadWithProgress, fetchSiteConfig, fm
 type Tab = 'chats' | 'contacts' | 'me'
 type PeerView = { did: string; name: string; addr: string; lastSeen: number }
 type Toast = { text: string; kind?: 'ok' | 'error' }
+
+/**
+ * 桌面端（Electron 壳）：打开即用，项目主页（落地页）永不出现——
+ * 项目说明只在网页主页与原生端「我的 → 关于」里，应用其余界面一律直接使用。
+ * Electron UA 含 "Electron/x.y.z"；打包壳与 --dev 直连 vite 均命中。
+ */
+const isDesktopShell = typeof navigator !== 'undefined' && /Electron\//i.test(navigator.userAgent)
 
 const TABS: { id: Tab; icon: string; label: string }[] = [
   { id: 'chats', icon: '◉', label: t('会话') },
@@ -260,6 +268,7 @@ export default function App() {
   const mediaInputRef = useRef<HTMLInputElement | null>(null)
   /** 桌面端（Electron）以 ?app=1 启动直达应用本体，不经过落地页 */
   const [entered, setEntered] = useState(() => {
+    if (isDesktopShell) return true
     try { return new URLSearchParams(window.location.search).has('app') } catch { return false }
   })
   /** 「检查更新」弹层：站点配置（公告/版本）+ 安装包下载进度 */
@@ -268,7 +277,7 @@ export default function App() {
   const [dl, setDl] = useState<{ done: number; total: number | null } | null>(null)
   const dlAbort = useRef<AbortController | null>(null)
   /** 「我的」二级页：菜单层级，点进去再操作 */
-  const [subView, setSubView] = useState<'backup' | 'transfer' | null>(null)
+  const [subView, setSubView] = useState<'backup' | 'transfer' | 'about' | null>(null)
   const [inputMode, setInputMode] = useState<'text' | 'voice'>('text')
   const [emojiOpen, setEmojiOpen] = useState(false)
   const [recording, setRecording] = useState(false)
@@ -1344,11 +1353,11 @@ export default function App() {
   }
 
   if (!identity) {
-    if (!entered) return <Landing onEnter={() => setEntered(true)} />
+    if (!entered && !isDesktopShell) return <Landing onEnter={() => setEntered(true)} />
     return (
       <div className="app-shell">
         <Onboarding
-          onBack={() => setEntered(false)}
+          onBack={isDesktopShell ? undefined : () => setEntered(false)}
           onReady={async (id, lock) => {
             await persistIdentity(id)
             // 建号即锁：封装种子后 SEED_KEY 移除，下次启动必须解锁
@@ -1408,6 +1417,14 @@ export default function App() {
             {xferRole !== 'choose' && (
               <button className="btn slim" onClick={() => { setXferRole('choose'); setPair(null) }}>{t('换角色')}</button>
             )}
+          </>
+        ) : subView === 'about' ? (
+          <>
+            <button className="icon-btn" title={t('返回')} onClick={() => setSubView(null)}>‹</button>
+            <div className="grow">
+              <div className="title-line">{t('关于 NexusChat')}</div>
+              <div className="sub-line">{t('项目说明')}</div>
+            </div>
           </>
         ) : (
           <>
@@ -1652,6 +1669,21 @@ export default function App() {
             </div>
           )}
         </div>
+      ) : subView === 'about' ? (
+        <div className="content about-content">
+          <div className="card accent">
+            <div className="title-line">NexusChat</div>
+            <p className="muted small" style={{ lineHeight: 1.7, marginBottom: 0 }}>
+              {t('NexusChat 是一个去中心化的加密通讯项目：助记词就是身份，消息端到端加密并附带防篡改签名，聊天记录只存在于你自己的设备上。数字隐私是人的尊严在数字时代的延伸，通讯自由由密码学守护，数据主权归还每一个人。')}
+            </p>
+          </div>
+          <ProjectAbout />
+          <p className="muted small" style={{ textAlign: 'center', marginTop: 18 }}>
+            <a href="https://github.com/Best-Mark/MChat" target="_blank" rel="noreferrer">{t('查看源代码')}</a>
+            {' · '}
+            <button className="btn slim" style={{ width: 'auto', padding: '2px 10px' }} onClick={() => void openUpdateSheet()}>{t('检查更新')} v{APP_VERSION}</button>
+          </p>
+        </div>
       ) : (
         <div className="content">
           {tab === 'chats' && (
@@ -1838,6 +1870,13 @@ export default function App() {
               </button>
 
               <div className="section-title">{t('关于')}</div>
+              <button className="list-item" onClick={() => setSubView('about')}>
+                <div className="grow">
+                  <div className="title-line">{t('关于 NexusChat')}</div>
+                  <div className="sub-line">{t('项目精神 · 技术基础 · 恒久原则')}</div>
+                </div>
+                <span className="muted">›</span>
+              </button>
               <button className="list-item" onClick={() => void openUpdateSheet()}>
                 <div className="grow">
                   <div className="title-line">{t('检查更新')}</div>

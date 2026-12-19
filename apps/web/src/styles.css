@@ -553,6 +553,10 @@ label { font-size: 12px; color: var(--muted); display: block; margin: 10px 0 6px
 .landing-actions .btn { width: auto; padding: 13px 24px; }
 .landing-section h2 { font-size: 22px; margin: 52px 0 10px; letter-spacing: -.01em; }
 .landing-section .sub { color: var(--muted); line-height: 1.95; font-size: 14px; max-width: 720px; margin: 0 0 6px; }
+/* 应用内「我的 → 关于」子页复用同一项目说明：间距收敛为应用密度（不是落地页的展示密度） */
+.about-content .landing-section { animation: none; }
+.about-content .landing-section h2 { font-size: 17px; margin: 26px 0 8px; }
+.about-content .landing-section .sub { font-size: 13px; line-height: 1.85; }
 .landing-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(212px, 1fr)); gap: 14px; margin: 18px 0; }
 .landing-grid .card { margin-bottom: 0; }
 a.card { color: inherit; text-decoration: none; display: block; transition: background .18s, transform .12s, border-color .18s; }
