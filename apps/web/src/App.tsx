@@ -278,7 +278,7 @@ export default function App() {
   const [dl, setDl] = useState<{ done: number; total: number | null } | null>(null)
   const dlAbort = useRef<AbortController | null>(null)
   /** 「我的」二级页：菜单层级，点进去再操作 */
-  const [subView, setSubView] = useState<'backup' | 'transfer' | 'about' | null>(null)
+  const [subView, setSubView] = useState<'backup' | 'transfer' | 'about' | 'identity' | 'mnemonic' | 'password' | null>(null)
   const [inputMode, setInputMode] = useState<'text' | 'voice'>('text')
   const [emojiOpen, setEmojiOpen] = useState(false)
   const [recording, setRecording] = useState(false)
@@ -1424,6 +1424,14 @@ export default function App() {
               <div className="sub-line">{t('项目说明')}</div>
             </div>
           </>
+        ) : subView === 'identity' || subView === 'mnemonic' || subView === 'password' ? (
+          <>
+            <button className="icon-btn" title={t('返回')} onClick={() => setSubView(null)}>‹</button>
+            <div className="grow">
+              <div className="title-line">{subView === 'identity' ? t('身份 · 密钥即账号') : subView === 'mnemonic' ? t('助记词') : t('本地密码锁')}</div>
+              <div className="sub-line">{subView === 'identity' ? t('DID · 公钥指纹') : subView === 'mnemonic' ? t('仅本次会话可查看') : lockStatus.locked ? t('已启用 · 密码只存本机') : t('未设置 · 请设置本地密码')}</div>
+            </div>
+          </>
         ) : (
           <>
             <div className="brand">{pageTitle}</div>
@@ -1682,6 +1690,57 @@ export default function App() {
             <button className="btn slim" style={{ width: 'auto', padding: '2px 10px' }} onClick={() => void openUpdateSheet()}>{t('检查更新')} v{APP_VERSION}</button>
           </p>
         </div>
+      ) : subView === 'identity' ? (
+        <div className="content">
+          <div className="card">
+            <p className="muted small">{t('没有账号体系，这串公钥就是你的身份。助记词可恢复它，DID 可公开。')}</p>
+            <label>DID</label>
+            <div className="mono small" style={{ wordBreak: 'break-all', lineHeight: 1.7 }}>{identity.did}</div>
+            <button className="btn slim" style={{ marginTop: 10 }} onClick={() => void copyText(identity.did, 'DID')}>{t('复制 DID')}</button>
+            <div className="divider" />
+            <label>{t('公钥指纹')}</label>
+            <div className="mono small">{identityFingerprint(identity)}</div>
+            <button className="btn slim" style={{ marginTop: 10 }} onClick={() => void copyText(identityFingerprint(identity), t('公钥指纹'))}>{t('复制指纹')}</button>
+            <div className="divider" />
+            <div className="row between"><span className="small muted">{t('在线设备')}</span><span className="chip">{t('{n} 台', { n: peers.length })}</span></div>
+          </div>
+        </div>
+      ) : subView === 'mnemonic' ? (
+        <div className="content">
+          {identity.mnemonic && (
+            <div className="card">
+              <div className="row between">
+                <div className="title-line">{t('助记词')}</div>
+                <button className="btn slim" onClick={() => setShowMnemonic((v) => !v)}>{showMnemonic ? t('隐藏') : t('显示')}</button>
+              </div>
+              <p className="muted small">{t('仅在本次会话可查看。任何人拿到它都能冒充你。')}</p>
+              <MnemonicWords mnemonic={identity.mnemonic} revealed={showMnemonic} />
+            </div>
+          )}
+        </div>
+      ) : subView === 'password' ? (
+        <div className="content">
+          <div className="card">
+            <div className="row between">
+              <div>
+                <div className="title-line">{t('本地密码锁')}</div>
+                <div className="sub-line">{lockStatus.locked ? t('已启用 · 密码只存本机') : t('未设置 · 请设置本地密码')}</div>
+              </div>
+              <span className={`chip ${lockStatus.locked ? '' : 'warn'}`}>{lockStatus.locked ? t('已启用') : t('未设置')}</span>
+            </div>
+            <div className="divider" />
+            <div className="row">
+              {!lockStatus.locked && <button className="btn slim primary" onClick={() => openLockSheet('set')}>{t('设置本地密码')}</button>}
+              {lockStatus.locked && <button className="btn slim" onClick={() => openLockSheet('change')}>{t('修改密码')}</button>}
+              {lockStatus.locked && bioCapable && (
+                <button className="btn slim" onClick={() => openLockSheet('bio')}>{lockStatus.biometric ? t('关闭生物识别') : t('启用生物识别')}</button>
+              )}
+            </div>
+            <p className="muted small" style={{ lineHeight: 1.7, marginTop: 12 }}>
+              {t('本地密码与面容/指纹只保存在这台设备上，不上传、不可恢复，用于快速解锁，不能替代助记词身份。忘记密码可在解锁页用助记词重新导入。')}
+            </p>
+          </div>
+        </div>
       ) : (
         <div className="content">
           {tab === 'chats' && (
@@ -1825,7 +1884,7 @@ export default function App() {
               </button>
 
               <div className="section-title">{t('身份')}</div>
-              <button className="list-item" onClick={() => setSheet('identity')}>
+              <button className="list-item" onClick={() => setSubView('identity')}>
                 <div className="grow">
                   <div className="title-line">{t('身份 · 密钥即账号')}</div>
                   <div className="sub-line">{t('DID、公钥指纹 · 点击查看与复制')}</div>
@@ -1833,35 +1892,21 @@ export default function App() {
                 <span className="muted">›</span>
               </button>
               {identity.mnemonic && (
-                <div className="card">
-                  <div className="row between">
+                <button className="list-item" onClick={() => { setShowMnemonic(false); setSubView('mnemonic') }}>
+                  <div className="grow">
                     <div className="title-line">{t('助记词')}</div>
-                    <button className="btn slim" onClick={() => setShowMnemonic((v) => !v)}>{showMnemonic ? t('隐藏') : t('显示')}</button>
+                    <div className="sub-line">{t('仅在本次会话可查看。任何人拿到它都能冒充你。')}</div>
                   </div>
-                  <p className="muted small">{t('仅在本次会话可查看。任何人拿到它都能冒充你。')}</p>
-                  <MnemonicWords mnemonic={identity.mnemonic} revealed={showMnemonic} />
-                </div>
+                  <span className="muted">›</span>
+                </button>
               )}
-              <div className="card">
-                <div className="row between">
-                  <div>
-                    <div className="title-line">{t('本地密码锁')}</div>
-                    <div className="sub-line">{lockStatus.locked ? t('已启用 · 密码只存本机') : t('未设置 · 请设置本地密码')}</div>
-                  </div>
-                  <span className={`chip ${lockStatus.locked ? '' : 'warn'}`}>{lockStatus.locked ? t('已启用') : t('未设置')}</span>
+              <button className="list-item" onClick={() => setSubView('password')}>
+                <div className="grow">
+                  <div className="title-line">{t('本地密码锁')}</div>
+                  <div className="sub-line">{lockStatus.locked ? t('已启用 · 密码只存本机') : t('未设置 · 请设置本地密码')}</div>
                 </div>
-                <div className="divider" />
-                <div className="row">
-                  {!lockStatus.locked && <button className="btn slim primary" onClick={() => openLockSheet('set')}>{t('设置本地密码')}</button>}
-                  {lockStatus.locked && <button className="btn slim" onClick={() => openLockSheet('change')}>{t('修改密码')}</button>}
-                  {lockStatus.locked && bioCapable && (
-                    <button className="btn slim" onClick={() => openLockSheet('bio')}>{lockStatus.biometric ? t('关闭生物识别') : t('启用生物识别')}</button>
-                  )}
-                </div>
-                <p className="muted small" style={{ lineHeight: 1.7, marginTop: 12 }}>
-                  {t('本地密码与面容/指纹只保存在这台设备上，不上传、不可恢复，用于快速解锁，不能替代助记词身份。忘记密码可在解锁页用助记词重新导入。')}
-                </p>
-              </div>
+                <span className="muted">›</span>
+              </button>
 
               <div className="section-title">{t('数据与传输')}</div>
               <button className="list-item" onClick={() => { setSubView('transfer'); setXferRole('choose'); setPair(null); setProgress(0) }}>

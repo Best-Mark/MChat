@@ -23,7 +23,7 @@ import { CallOverlay, type CallUi } from './CallOverlay'
 import { APP_VERSION_CODE, APP_VERSION_NAME, configUrl, RELAY_URLS } from './config'
 import { initPlatform, supportsBiometric } from './platform'
 
-type Screen = 'chats' | 'contacts' | 'me' | 'backup' | 'transfer'
+type Screen = 'chats' | 'contacts' | 'me' | 'backup' | 'transfer' | 'identity' | 'mnemonic' | 'password'
 type OnboardStep = 'welcome' | 'create' | 'import' | 'lock'
 
 const timeOf = (ts: number) => new Date(ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
@@ -1275,7 +1275,7 @@ export default function App() {
         <>
           <View style={styles.header}>
             <Text style={styles.brand}>
-              {screen === 'chats' ? '会话' : screen === 'contacts' ? '联系人' : screen === 'backup' ? '备份文件' : screen === 'transfer' ? '聊天记录迁移' : '我的'}
+              {screen === 'chats' ? '会话' : screen === 'contacts' ? '联系人' : screen === 'backup' ? '备份文件' : screen === 'transfer' ? '聊天记录迁移' : screen === 'identity' ? '身份 · 密钥即账号' : screen === 'mnemonic' ? '助记词' : screen === 'password' ? '本地密码锁' : '我的'}
             </Text>
             <View style={{ flex: 1 }} />
             <TouchableOpacity onPress={() => setQrOpen(true)}><Text style={styles.link}>我的二维码</Text></TouchableOpacity>
@@ -1347,7 +1347,7 @@ export default function App() {
                 <Text style={styles.muted}>头像与昵称只保存在本机，添加联系人时随公钥二维码点对点交换，不经任何服务器。</Text>
               </TouchableOpacity>
               <Text style={styles.section}>身份</Text>
-              <TouchableOpacity style={styles.card} onPress={() => setIdentityOpen(true)}>
+              <TouchableOpacity style={styles.card} onPress={() => setScreen('identity')}>
                 <View style={styles.rowBetween}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.title}>身份 · 密钥即账号</Text>
@@ -1357,40 +1357,25 @@ export default function App() {
                 </View>
               </TouchableOpacity>
               {identity.mnemonic ? (
-                <View style={styles.card}>
+                <TouchableOpacity style={styles.card} onPress={() => { setShowMnemonic(false); setScreen('mnemonic') }}>
                   <View style={styles.rowBetween}>
-                    <Text style={styles.title}>助记词</Text>
-                    <TouchableOpacity onPress={() => setShowMnemonic((v) => !v)}>
-                      <Text style={styles.link}>{showMnemonic ? '隐藏' : '显示'}</Text>
-                    </TouchableOpacity>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.title}>助记词</Text>
+                      <Text style={styles.muted}>仅在本次会话可查看。任何人拿到它都能冒充你。</Text>
+                    </View>
+                    <Text style={styles.link}>›</Text>
                   </View>
-                  <Text style={styles.muted}>仅在本次会话可查看。任何人拿到它都能冒充你。</Text>
-                  <MnemonicWords mnemonic={identity.mnemonic} revealed={showMnemonic} />
-                </View>
-              ) : null}
-
-              <Text style={styles.section}>本地密码锁</Text>
-              <View style={styles.card}>
-                <Text style={styles.title}>{lockStatus.locked ? '已启用本地密码' : '未设置本地密码'}</Text>
-                <Text style={styles.muted}>密码与面容/指纹只保存在这台设备上，不上传、不可恢复，用于快速解锁，不能替代助记词身份。</Text>
-              </View>
-              {!lockStatus.locked && (
-                <TouchableOpacity style={styles.primary} onPress={() => openLockSheet('set')}>
-                  <Text style={styles.primaryText}>设置本地密码</Text>
                 </TouchableOpacity>
-              )}
-              {lockStatus.locked && (
-                <>
-                  <TouchableOpacity style={styles.btn} onPress={() => openLockSheet('change')}>
-                    <Text style={styles.btnText}>修改本地密码</Text>
-                  </TouchableOpacity>
-                  {bioSupported && (
-                    <TouchableOpacity style={styles.btn} onPress={() => openLockSheet('bio')}>
-                      <Text style={styles.btnText}>{lockStatus.biometric ? '关闭面容 / 指纹解锁' : '启用面容 / 指纹解锁'}</Text>
-                    </TouchableOpacity>
-                  )}
-                </>
-              )}
+              ) : null}
+              <TouchableOpacity style={styles.card} onPress={() => setScreen('password')}>
+                <View style={styles.rowBetween}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.title}>本地密码锁</Text>
+                    <Text style={styles.muted}>{lockStatus.locked ? '已启用 · 密码只存本机' : '未设置 · 请设置本地密码'}</Text>
+                  </View>
+                  <Text style={styles.link}>›</Text>
+                </View>
+              </TouchableOpacity>
 
               <Text style={styles.section}>数据与传输</Text>
               <TouchableOpacity style={styles.card} onPress={() => { setXferRole('choose'); setPair(null); setProgress(0); setScreen('transfer') }}>
@@ -1544,6 +1529,64 @@ export default function App() {
               )}
             </>
           )}
+          {screen === 'identity' && (
+            <>
+              <TouchableOpacity onPress={() => setScreen('me')}><Text style={styles.link}>‹ 我的</Text></TouchableOpacity>
+              <Text style={styles.h2}>身份 · 密钥即账号</Text>
+              <Text style={styles.muted}>没有账号体系，这串公钥就是你的身份。助记词可恢复它，DID 可公开。</Text>
+              <Text style={styles.section}>DID</Text>
+              <Text style={styles.mono}>{identity.did}</Text>
+              <TouchableOpacity style={styles.btn} onPress={() => copyText(identity.did, 'DID')}>
+                <Text style={styles.btnText}>复制 DID</Text>
+              </TouchableOpacity>
+              <Text style={styles.section}>公钥指纹</Text>
+              <Text style={styles.mono}>{identityFingerprint(identity)}</Text>
+              <TouchableOpacity style={styles.btn} onPress={() => copyText(identityFingerprint(identity), '公钥指纹')}>
+                <Text style={styles.btnText}>复制指纹</Text>
+              </TouchableOpacity>
+              <Text style={styles.muted}>在线设备 {peers.length} 台</Text>
+            </>
+          )}
+          {screen === 'mnemonic' && identity.mnemonic && (
+            <>
+              <TouchableOpacity onPress={() => setScreen('me')}><Text style={styles.link}>‹ 我的</Text></TouchableOpacity>
+              <View style={styles.rowBetween}>
+                <Text style={styles.h2}>助记词</Text>
+                <TouchableOpacity onPress={() => setShowMnemonic((v) => !v)}>
+                  <Text style={styles.link}>{showMnemonic ? '隐藏' : '显示'}</Text>
+                </TouchableOpacity>
+              </View>
+              <Text style={styles.muted}>仅在本次会话可查看。任何人拿到它都能冒充你。</Text>
+              <MnemonicWords mnemonic={identity.mnemonic} revealed={showMnemonic} />
+            </>
+          )}
+          {screen === 'password' && (
+            <>
+              <TouchableOpacity onPress={() => setScreen('me')}><Text style={styles.link}>‹ 我的</Text></TouchableOpacity>
+              <Text style={styles.h2}>本地密码锁</Text>
+              <View style={styles.card}>
+                <Text style={styles.title}>{lockStatus.locked ? '已启用本地密码' : '未设置本地密码'}</Text>
+                <Text style={styles.muted}>密码与面容/指纹只保存在这台设备上，不上传、不可恢复，用于快速解锁，不能替代助记词身份。</Text>
+              </View>
+              {!lockStatus.locked && (
+                <TouchableOpacity style={styles.primary} onPress={() => openLockSheet('set')}>
+                  <Text style={styles.primaryText}>设置本地密码</Text>
+                </TouchableOpacity>
+              )}
+              {lockStatus.locked && (
+                <>
+                  <TouchableOpacity style={styles.btn} onPress={() => openLockSheet('change')}>
+                    <Text style={styles.btnText}>修改本地密码</Text>
+                  </TouchableOpacity>
+                  {bioSupported && (
+                    <TouchableOpacity style={styles.btn} onPress={() => openLockSheet('bio')}>
+                      <Text style={styles.btnText}>{lockStatus.biometric ? '关闭面容 / 指纹解锁' : '启用面容 / 指纹解锁'}</Text>
+                    </TouchableOpacity>
+                  )}
+                </>
+              )}
+            </>
+          )}
         </ScrollView>
         </>
       )}
@@ -1551,7 +1594,7 @@ export default function App() {
       <View style={styles.tabs}>
         {([['chats', '会话'], ['contacts', '联系人'], ['me', '我的']] as [Screen, string][]).map(([id, label]) => (
           <TouchableOpacity key={id} style={styles.tab} onPress={() => { setActiveChat(null); setScreen(id) }}>
-            <Text style={[styles.tabText, (screen === id || (id === 'me' && (screen === 'backup' || screen === 'transfer'))) && !activeChat ? styles.tabActive : null]}>{label}</Text>
+            <Text style={[styles.tabText, (screen === id || (id === 'me' && (screen === 'backup' || screen === 'transfer' || screen === 'identity' || screen === 'mnemonic' || screen === 'password'))) && !activeChat ? styles.tabActive : null]}>{label}</Text>
           </TouchableOpacity>
         ))}
       </View>

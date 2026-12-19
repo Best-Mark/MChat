@@ -8,6 +8,7 @@ export const EN: Record<string, string> = {
   ' · 已是最新': ' · Up to date',
   ' · 已送达': ' · Delivered',
   'Android 端': 'Android',
+  'DID · 公钥指纹': 'DID · public-key fingerprint',
   'DID、公钥指纹 · 点击查看与复制': 'DID & public-key fingerprint · tap to view or copy',
   'NexusChat · 去中心化 · 端到端加密 · 密钥即身份 · 永久免费': 'NexusChat · Decentralized · End-to-end encrypted · Keys are identity · Free forever',
   'NexusChat 是一个去中心化的加密通讯项目：助记词就是身份，消息端到端加密并附带防篡改签名，聊天记录只存在于你自己的设备上。数字隐私是人的尊严在数字时代的延伸，通讯自由由密码学守护，数据主权归还每一个人。':
@@ -59,6 +60,7 @@ export const EN: Record<string, string> = {
   '交易请求': 'Transaction request',
   '仅在本次会话可查看。任何人拿到它都能冒充你。':
     'Visible only in this session. Anyone who obtains it can impersonate you.',
+  '仅本次会话可查看': 'Visible only in this session',
   '今天': 'Today',
   '从文件导入备份': 'Import backup from file',
   '会话': 'Chats',
