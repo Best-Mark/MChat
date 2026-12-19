@@ -1368,17 +1368,15 @@ export default function App() {
                   <Text style={styles.link}>›</Text>
                 </View>
               </TouchableOpacity>
-              {identity.mnemonic ? (
-                <TouchableOpacity style={styles.card} onPress={() => { setShowMnemonic(false); setScreen('mnemonic') }}>
-                  <View style={styles.rowBetween}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.title}>助记词</Text>
-                      <Text style={styles.muted}>仅在本次会话可查看。任何人拿到它都能冒充你。</Text>
-                    </View>
-                    <Text style={styles.link}>›</Text>
+              <TouchableOpacity style={styles.card} onPress={() => { setShowMnemonic(false); setScreen('mnemonic') }}>
+                <View style={styles.rowBetween}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.title}>助记词</Text>
+                    <Text style={styles.muted}>身份的唯一恢复凭证 · 任何人拿到它都能冒充你</Text>
                   </View>
-                </TouchableOpacity>
-              ) : null}
+                  <Text style={styles.link}>›</Text>
+                </View>
+              </TouchableOpacity>
               <TouchableOpacity style={styles.card} onPress={() => setScreen('password')}>
                 <View style={styles.rowBetween}>
                   <View style={{ flex: 1 }}>
@@ -1559,17 +1557,27 @@ export default function App() {
               <Text style={styles.muted}>在线设备 {peers.length} 台</Text>
             </>
           )}
-          {screen === 'mnemonic' && identity.mnemonic && (
+          {screen === 'mnemonic' && (
             <>
               <TouchableOpacity onPress={() => setScreen('me')}><Text style={styles.link}>‹ 我的</Text></TouchableOpacity>
               <View style={styles.rowBetween}>
                 <Text style={styles.h2}>助记词</Text>
-                <TouchableOpacity onPress={() => setShowMnemonic((v) => !v)}>
-                  <Text style={styles.link}>{showMnemonic ? '隐藏' : '显示'}</Text>
-                </TouchableOpacity>
+                {identity.mnemonic ? (
+                  <TouchableOpacity onPress={() => setShowMnemonic((v) => !v)}>
+                    <Text style={styles.link}>{showMnemonic ? '隐藏' : '显示'}</Text>
+                  </TouchableOpacity>
+                ) : null}
               </View>
-              <Text style={styles.muted}>仅在本次会话可查看。任何人拿到它都能冒充你。</Text>
-              <MnemonicWords mnemonic={identity.mnemonic} revealed={showMnemonic} />
+              {identity.mnemonic ? (
+                <>
+                  <Text style={styles.muted}>请离线抄写保存，不要截图或发送给他人。任何人拿到它都能冒充你。</Text>
+                  <MnemonicWords mnemonic={identity.mnemonic} revealed={showMnemonic} />
+                </>
+              ) : (
+                <View style={styles.card}>
+                  <Text style={styles.muted}>这台设备未留存助记词，无法在此查看。助记词在创建身份时展示过，是唯一恢复凭证——请确认你已妥善备份。</Text>
+                </View>
+              )}
             </>
           )}
           {screen === 'password' && (

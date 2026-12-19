@@ -1439,7 +1439,7 @@ export default function App() {
             <button className="icon-btn" title={t('返回')} onClick={() => setSubView(null)}>‹</button>
             <div className="grow">
               <div className="title-line">{subView === 'identity' ? t('身份 · 密钥即账号') : subView === 'mnemonic' ? t('助记词') : t('本地密码锁')}</div>
-              <div className="sub-line">{subView === 'identity' ? t('DID · 公钥指纹') : subView === 'mnemonic' ? t('仅本次会话可查看') : lockStatus.locked ? t('已启用 · 密码只存本机') : t('未设置 · 请设置本地密码')}</div>
+              <div className="sub-line">{subView === 'identity' ? t('DID · 公钥指纹') : subView === 'mnemonic' ? t('请离线备份 · 请勿泄露') : lockStatus.locked ? t('已启用 · 密码只存本机') : t('未设置 · 请设置本地密码')}</div>
             </div>
           </>
         ) : (
@@ -1717,14 +1717,19 @@ export default function App() {
         </div>
       ) : subView === 'mnemonic' ? (
         <div className="content">
-          {identity.mnemonic && (
+          {identity.mnemonic ? (
             <div className="card">
               <div className="row between">
                 <div className="title-line">{t('助记词')}</div>
                 <button className="btn slim" onClick={() => setShowMnemonic((v) => !v)}>{showMnemonic ? t('隐藏') : t('显示')}</button>
               </div>
-              <p className="muted small">{t('仅在本次会话可查看。任何人拿到它都能冒充你。')}</p>
+              <p className="muted small">{t('请离线抄写保存，不要截图或发送给他人。任何人拿到它都能冒充你。')}</p>
               <MnemonicWords mnemonic={identity.mnemonic} revealed={showMnemonic} />
+            </div>
+          ) : (
+            <div className="card">
+              <div className="title-line">{t('助记词')}</div>
+              <p className="muted small" style={{ lineHeight: 1.8 }}>{t('这台设备未留存助记词，无法在此查看。助记词在创建身份时展示过，是唯一恢复凭证——请确认你已妥善备份。')}</p>
             </div>
           )}
         </div>
@@ -1900,15 +1905,13 @@ export default function App() {
                 </div>
                 <span className="muted">›</span>
               </button>
-              {identity.mnemonic && (
-                <button className="list-item" onClick={() => { setShowMnemonic(false); setSubView('mnemonic') }}>
-                  <div className="grow">
-                    <div className="title-line">{t('助记词')}</div>
-                    <div className="sub-line">{t('仅在本次会话可查看。任何人拿到它都能冒充你。')}</div>
-                  </div>
-                  <span className="muted">›</span>
-                </button>
-              )}
+              <button className="list-item" onClick={() => { setShowMnemonic(false); setSubView('mnemonic') }}>
+                <div className="grow">
+                  <div className="title-line">{t('助记词')}</div>
+                  <div className="sub-line">{t('身份的唯一恢复凭证 · 任何人拿到它都能冒充你')}</div>
+                </div>
+                <span className="muted">›</span>
+              </button>
               <button className="list-item" onClick={() => setSubView('password')}>
                 <div className="grow">
                   <div className="title-line">{t('本地密码锁')}</div>

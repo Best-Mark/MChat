@@ -21,6 +21,7 @@ export type IdentityMaterial = {
 }
 
 export const SEED_KEY = 'nexuschat.identity.seed.v1'
+export const MNEMONIC_KEY = 'nexuschat.identity.mnemonic.v1'
 export const LOCK_KEY = 'nexuschat.lock.v1'
 export const BIOMETRIC_KEY = 'nexuschat.lockkey'
 
@@ -156,36 +157,47 @@ export function identityFingerprint(identity: IdentityMaterial): string {
 
 /** 默认使用 Web localStorage 演示；移动端由 setSecureStore 注入 Keychain/Keystore */
 export async function persistIdentity(identity: IdentityMaterial): Promise<void> {
-  await getSecureStore().setItem(SEED_KEY, toHex(identity.seed))
+  const store = getSecureStore()
+  await store.setItem(SEED_KEY, toHex(identity.seed))
+  // 助记词与种子同级留存（种子本身就是根秘密，多存助记词不扩大暴露面）：随时可在「我的→助记词」复查
+  if (identity.mnemonic) await store.setItem(MNEMONIC_KEY, identity.mnemonic)
 }
 
 export async function clearPersistedIdentity(): Promise<void> {
   const store = getSecureStore()
   await store.removeItem(SEED_KEY)
+  await store.removeItem(MNEMONIC_KEY)
   await store.removeItem(LOCK_KEY)
   const biometric = getBiometricStore()
   if (biometric) await biometric.clear(BIOMETRIC_KEY)
 }
 
 export async function loadPersistedIdentity(): Promise<IdentityMaterial | null> {
-  const raw = await getSecureStore().getItem(SEED_KEY)
+  const store = getSecureStore()
+  const raw = await store.getItem(SEED_KEY)
   if (!raw) return null
   try {
-    // 由种子重建身份：不保存助记词，仅演示"安全区中存在密钥即自动登录"
-    return identityFromSeed(fromHex(raw))
+    const seed = fromHex(raw)
+    const mnemonic = (await store.getItem(MNEMONIC_KEY))?.trim() ?? ''
+    if (mnemonic) {
+      // 自愈：助记词与种子必须同源（mnemonicToSeedSync 派生一致），失配的残留助记词直接清掉
+      if (toHex(mnemonicToSeedSync(mnemonic)) === raw.toLowerCase()) return identityFromSeed(seed, mnemonic)
+      await store.removeItem(MNEMONIC_KEY)
+    }
+    return identityFromSeed(seed)
   } catch {
     return null
   }
 }
 
-export function identityFromSeed(seed: Uint8Array): IdentityMaterial {
+export function identityFromSeed(seed: Uint8Array, mnemonic = ''): IdentityMaterial {
   const edPriv = derive(seed, 'NEXUS/ed25519/v1')
   const xPriv = derive(seed, 'NEXUS/x25519/v1')
   const edPub = ed25519.getPublicKey(edPriv)
   const xPub = x25519.getPublicKey(xPriv)
   const did = didFromPubs(edPub, xPub)
   return {
-    mnemonic: '',
+    mnemonic,
     seed,
     did,
     shortDid: shortDid(did),

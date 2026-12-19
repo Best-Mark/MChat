@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { fromUtf8, toB64, toHex } from './crypto'
-import { contactDisplayName, contactFromQr, createIdentity, identityFromMnemonic, identityQrPayload, parseTransferQr, persistIdentity, loadPersistedIdentity, clearPersistedIdentity, transferQrPayload } from './identity'
+import { contactDisplayName, contactFromQr, createIdentity, identityFromMnemonic, identityFromSeed, identityQrPayload, MNEMONIC_KEY, parseTransferQr, persistIdentity, loadPersistedIdentity, clearPersistedIdentity, transferQrPayload } from './identity'
 import { getDeviceAddr, getDeviceId } from './device'
 import { clearProfile, emptyProfile, loadProfile, qrAvatarOf, saveProfile } from './profile'
 import { makeId, openMessage, sealMessage, toStored } from './messaging'
@@ -13,7 +13,7 @@ import {
   changeLockPassword, getLockStatus, passwordStrengthError, removeLocalLock, setBiometricEnabled, setLocalLock,
   unlockWithBiometric, unlockWithPassword,
 } from './applock'
-import { setBiometricStore } from './platform'
+import { getSecureStore, setBiometricStore } from './platform'
 
 const plain: PlainMessage = {
   kind: 'text',
@@ -331,6 +331,49 @@ describe('本地密码锁', () => {
     expect(await getLockStatus()).toMatchObject({ locked: false })
     await clearPersistedIdentity()
   }, 30000)
+})
+
+describe('助记词留存', () => {
+  it('创建/导入的身份重启后仍可读回助记词', async () => {
+    await clearPersistedIdentity()
+    const identity = createIdentity()
+    await persistIdentity(identity)
+    const loaded = await loadPersistedIdentity()
+    expect(loaded?.did).toBe(identity.did)
+    expect(loaded?.mnemonic).toBe(identity.mnemonic)
+    await clearPersistedIdentity()
+  })
+
+  it('加锁/解锁不丢助记词；仅存种子的旧身份助记词为空', async () => {
+    await clearPersistedIdentity()
+    const identity = createIdentity()
+    await persistIdentity(identity)
+    await setLocalLock('mnemo-pass-1', false)
+    const unlocked = await unlockWithPassword('mnemo-pass-1')
+    expect(unlocked?.did).toBe(identity.did)
+    expect(unlocked?.mnemonic).toBe(identity.mnemonic)
+    // 旧身份：只有种子没有助记词，解封后助记词为空但不影响使用
+    await clearPersistedIdentity()
+    const legacy = identityFromSeed(identity.seed)
+    await persistIdentity(legacy)
+    expect((await loadPersistedIdentity())?.mnemonic).toBe('')
+    await setLocalLock('mnemo-pass-2', false)
+    expect((await unlockWithPassword('mnemo-pass-2'))?.mnemonic).toBe('')
+    await clearPersistedIdentity()
+  }, 30000)
+
+  it('助记词与种子失配时自愈：清掉残留助记词，身份照常加载', async () => {
+    await clearPersistedIdentity()
+    const a = createIdentity()
+    const b = createIdentity()
+    await persistIdentity(a)
+    await getSecureStore().setItem(MNEMONIC_KEY, b.mnemonic) // 人为制造失配残留
+    const loaded = await loadPersistedIdentity()
+    expect(loaded?.did).toBe(a.did)
+    expect(loaded?.mnemonic).toBe('')
+    expect(await getSecureStore().getItem(MNEMONIC_KEY)).toBeNull()
+    await clearPersistedIdentity()
+  })
 })
 
 describe('个人资料（头像/昵称）', () => {

@@ -1,7 +1,7 @@
 import { pbkdf2 } from '@noble/hashes/pbkdf2'
 import { sha256 } from '@noble/hashes/sha256'
 import { aesDecrypt, aesEncrypt, fromB64, fromHex, fromUtf8, randomBytes, toB64, toHex, utf8 } from './crypto'
-import { BIOMETRIC_KEY, identityFromSeed, LOCK_KEY, SEED_KEY, type IdentityMaterial } from './identity'
+import { BIOMETRIC_KEY, identityFromSeed, LOCK_KEY, MNEMONIC_KEY, SEED_KEY, type IdentityMaterial } from './identity'
 import { getBiometricStore, getSecureStore } from './platform'
 
 type LockConfig = {
@@ -9,6 +9,9 @@ type LockConfig = {
   salt: string
   iv: string
   wrappedSeed: string
+  /** 助记词同种子一起封装（可选，旧配置无此字段时解锁照常，助记词回落空） */
+  wrappedMnemonic?: string
+  mnIv?: string
   biometric: boolean
   createdAt: number
 }
@@ -92,6 +95,8 @@ export async function setLocalLock(password: string, enableBiometric: boolean): 
   const salt = randomBytes(16)
   const lockKey = deriveLockKey(password, salt)
   const { iv, ciphertext } = await aesEncrypt(lockKey, utf8(rawSeed))
+  // 助记词（若有）与种子一起封装，明文助记词同时下架
+  const rawMnemonic = (await store.getItem(MNEMONIC_KEY))?.trim() ?? ''
   const config: LockConfig = {
     v: 1,
     salt: toB64(salt),
@@ -100,12 +105,32 @@ export async function setLocalLock(password: string, enableBiometric: boolean): 
     biometric: enableBiometric,
     createdAt: Date.now(),
   }
+  if (rawMnemonic) {
+    const enc = await aesEncrypt(lockKey, utf8(rawMnemonic))
+    config.wrappedMnemonic = toB64(enc.ciphertext)
+    config.mnIv = toB64(enc.iv)
+  }
   await writeLockConfig(config)
   if (enableBiometric) {
     const biometric = getBiometricStore()
     if (biometric) await biometric.save(BIOMETRIC_KEY, toHex(lockKey))
   }
   await store.removeItem(SEED_KEY)
+  await store.removeItem(MNEMONIC_KEY)
+}
+
+/** 解封种子并尽量还原助记词（旧配置无 wrappedMnemonic 时助记词为空，不影响解锁） */
+async function unwrapIdentity(lockKey: Uint8Array, config: LockConfig): Promise<IdentityMaterial> {
+  const seedHex = fromUtf8(await aesDecrypt(lockKey, fromB64(config.iv), fromB64(config.wrappedSeed)))
+  let mnemonic = ''
+  if (config.wrappedMnemonic && config.mnIv) {
+    try {
+      mnemonic = fromUtf8(await aesDecrypt(lockKey, fromB64(config.mnIv), fromB64(config.wrappedMnemonic)))
+    } catch {
+      mnemonic = '' // 助记词解不开不阻断解锁
+    }
+  }
+  return identityFromSeed(fromHex(seedHex), mnemonic)
 }
 
 export async function unlockWithPassword(password: string): Promise<IdentityMaterial | null> {
@@ -113,8 +138,7 @@ export async function unlockWithPassword(password: string): Promise<IdentityMate
   if (!config) return null
   try {
     const lockKey = deriveLockKey(password, fromB64(config.salt))
-    const seedHex = fromUtf8(await aesDecrypt(lockKey, fromB64(config.iv), fromB64(config.wrappedSeed)))
-    return identityFromSeed(fromHex(seedHex))
+    return await unwrapIdentity(lockKey, config)
   } catch {
     return null
   }
@@ -128,9 +152,7 @@ export async function unlockWithBiometric(): Promise<IdentityMaterial | null> {
   try {
     const keyHex = await biometric.load(BIOMETRIC_KEY)
     if (!keyHex) return null
-    const lockKey = fromHex(keyHex)
-    const seedHex = fromUtf8(await aesDecrypt(lockKey, fromB64(config.iv), fromB64(config.wrappedSeed)))
-    return identityFromSeed(fromHex(seedHex))
+    return await unwrapIdentity(fromHex(keyHex), config)
   } catch {
     return null
   }
@@ -163,6 +185,7 @@ export async function changeLockPassword(oldPassword: string, newPassword: strin
   if (!identity) throw new Error('原密码错误')
   const store = getSecureStore()
   await store.setItem(SEED_KEY, toHex(identity.seed))
+  if (identity.mnemonic) await store.setItem(MNEMONIC_KEY, identity.mnemonic)
   await setLocalLock(newPassword, config.biometric)
 }
 
@@ -171,6 +194,7 @@ export async function removeLocalLock(password: string): Promise<void> {
   if (!identity) throw new Error('本地密码错误')
   const store = getSecureStore()
   await store.setItem(SEED_KEY, toHex(identity.seed))
+  if (identity.mnemonic) await store.setItem(MNEMONIC_KEY, identity.mnemonic)
   await store.removeItem(LOCK_KEY)
   const biometric = getBiometricStore()
   if (biometric) await biometric.clear(BIOMETRIC_KEY)

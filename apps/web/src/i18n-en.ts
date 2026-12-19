@@ -58,9 +58,13 @@ export const EN: Record<string, string> = {
   '中心服务器': 'Central servers',
   '为所有人而造的': 'Built for everyone',
   '交易请求': 'Transaction request',
-  '仅在本次会话可查看。任何人拿到它都能冒充你。':
-    'Visible only in this session. Anyone who obtains it can impersonate you.',
-  '仅本次会话可查看': 'Visible only in this session',
+  '身份的唯一恢复凭证 · 任何人拿到它都能冒充你':
+    'The only recovery credential of your identity — anyone who obtains it can impersonate you',
+  '请离线备份 · 请勿泄露': 'Back it up offline · never share it',
+  '请离线抄写保存，不要截图或发送给他人。任何人拿到它都能冒充你。':
+    'Write it down offline. Never screenshot or send it to anyone — anyone who obtains it can impersonate you.',
+  '这台设备未留存助记词，无法在此查看。助记词在创建身份时展示过，是唯一恢复凭证——请确认你已妥善备份。':
+    'This device does not keep your mnemonic, so it cannot be shown here. The mnemonic was displayed when the identity was created and is the only recovery credential — make sure you have backed it up safely.',
   '今天': 'Today',
   '从文件导入备份': 'Import backup from file',
   '会话': 'Chats',
