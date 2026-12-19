@@ -1743,7 +1743,7 @@ export default function App() {
         </div>
       ) : subView === 'mnemonic' ? (
         <div className="content">
-          {identity.mnemonic && !mnemonicUnlocked ? (
+          {!mnemonicUnlocked ? (
             <div className="card">
               <div className="title-line">{t('助记词')}</div>
               {lockStatus.locked ? (

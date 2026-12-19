@@ -1594,7 +1594,7 @@ export default function App() {
                   </TouchableOpacity>
                 ) : null}
               </View>
-              {identity.mnemonic && !mnemonicUnlocked ? (
+              {!mnemonicUnlocked ? (
                 <View style={styles.card}>
                   {lockStatus.locked ? (
                     <>
