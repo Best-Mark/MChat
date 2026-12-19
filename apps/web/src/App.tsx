@@ -260,6 +260,11 @@ export default function App() {
   const [bioOn, setBioOn] = useState(false)
   const [lockBusy, setLockBusy] = useState(false)
   const [showMnemonic, setShowMnemonic] = useState(false)
+  /** 查看助记词二次验证：进入页面须再验一遍本地密码，离开页面即失效 */
+  const [mnemonicUnlocked, setMnemonicUnlocked] = useState(false)
+  const [mnPass, setMnPass] = useState('')
+  const [mnPassErr, setMnPassErr] = useState('')
+  const [mnBusy, setMnBusy] = useState(false)
   /** 退出登录确认：必须手动输入指定短语（不接受粘贴）才能点确认 */
   const [logoutAck, setLogoutAck] = useState('')
   /** 个人资料（头像/昵称）：只存本机，随公钥二维码点对点交换 */
@@ -609,6 +614,27 @@ export default function App() {
       setUnlockErr((e as Error).message || t('解锁失败，请重试'))
     } finally {
       setLockBusy(false)
+    }
+  }
+
+  /** 查看助记词前的本地密码验证（与解锁同一校验源）；通过后本次停留期间有效 */
+  async function submitMnemonicVerify() {
+    if (mnBusy || !mnPass) return
+    setMnBusy(true)
+    setMnPassErr('')
+    try {
+      const id = await unlockWithPassword(mnPass)
+      if (!id) {
+        setMnPassErr(t('密码错误，请重试'))
+        return
+      }
+      setMnemonicUnlocked(true)
+      setShowMnemonic(true)
+      setMnPass('')
+    } catch (e) {
+      setMnPassErr((e as Error).message || t('验证失败，请重试'))
+    } finally {
+      setMnBusy(false)
     }
   }
 
@@ -1717,7 +1743,34 @@ export default function App() {
         </div>
       ) : subView === 'mnemonic' ? (
         <div className="content">
-          {identity.mnemonic ? (
+          {identity.mnemonic && !mnemonicUnlocked ? (
+            <div className="card">
+              <div className="title-line">{t('助记词')}</div>
+              {lockStatus.locked ? (
+                <>
+                  <p className="muted small" style={{ lineHeight: 1.8 }}>{t('查看助记词需验证本地密码')}</p>
+                  <label>{t('本地密码')}</label>
+                  <input
+                    className="field"
+                    type="password"
+                    value={mnPass}
+                    onChange={(e) => setMnPass(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && void submitMnemonicVerify()}
+                    placeholder={t('输入本地密码')}
+                    autoComplete="current-password"
+                  />
+                  {mnPassErr && <p className="small" style={{ color: 'var(--danger)', marginTop: 10 }}>{mnPassErr}</p>}
+                  <div style={{ height: 16 }} />
+                  <button className="btn primary" disabled={mnBusy || !mnPass} onClick={() => void submitMnemonicVerify()}>{mnBusy ? t('验证中…') : t('验证')}</button>
+                </>
+              ) : (
+                <>
+                  <p className="muted small" style={{ lineHeight: 1.8 }}>{t('你还没有设置本地密码，请先设置后再查看。')}</p>
+                  <button className="btn primary" onClick={() => openLockSheet('set')}>{t('设置本地密码')}</button>
+                </>
+              )}
+            </div>
+          ) : identity.mnemonic ? (
             <div className="card">
               <div className="row between">
                 <div className="title-line">{t('助记词')}</div>
@@ -1905,7 +1958,7 @@ export default function App() {
                 </div>
                 <span className="muted">›</span>
               </button>
-              <button className="list-item" onClick={() => { setShowMnemonic(false); setSubView('mnemonic') }}>
+              <button className="list-item" onClick={() => { setShowMnemonic(false); setMnemonicUnlocked(false); setMnPass(''); setMnPassErr(''); setSubView('mnemonic') }}>
                 <div className="grow">
                   <div className="title-line">{t('助记词')}</div>
                   <div className="sub-line">{t('身份的唯一恢复凭证 · 任何人拿到它都能冒充你')}</div>

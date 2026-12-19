@@ -167,6 +167,11 @@ export default function App() {
   const [bioOn, setBioOn] = useState(false)
   const [lockBusy, setLockBusy] = useState(false)
   const [showMnemonic, setShowMnemonic] = useState(false)
+  /** 查看助记词二次验证：进入页面须再验一遍本地密码，离开页面即失效 */
+  const [mnemonicUnlocked, setMnemonicUnlocked] = useState(false)
+  const [mnPass, setMnPass] = useState('')
+  const [mnPassErr, setMnPassErr] = useState('')
+  const [mnBusy, setMnBusy] = useState(false)
   /** 个人资料（头像/昵称）：只存本机，随公钥二维码点对点交换 */
   const [profile, setProfile] = useState<Profile>(emptyProfile())
   const [profileDraft, setProfileDraft] = useState<Profile>(emptyProfile())
@@ -444,6 +449,27 @@ export default function App() {
       setUnlockErr((e as Error).message || '解锁失败，请重试')
     } finally {
       setLockBusy(false)
+    }
+  }
+
+  /** 查看助记词前的本地密码验证（与解锁同一校验源）；通过后本次停留期间有效 */
+  async function submitMnemonicVerify() {
+    if (mnBusy || !mnPass) return
+    setMnBusy(true)
+    setMnPassErr('')
+    try {
+      const id = await unlockWithPassword(mnPass)
+      if (!id) {
+        setMnPassErr('密码错误，请重试')
+        return
+      }
+      setMnemonicUnlocked(true)
+      setShowMnemonic(true)
+      setMnPass('')
+    } catch (e) {
+      setMnPassErr((e as Error).message || '验证失败，请重试')
+    } finally {
+      setMnBusy(false)
     }
   }
 
@@ -1368,7 +1394,7 @@ export default function App() {
                   <Text style={styles.link}>›</Text>
                 </View>
               </TouchableOpacity>
-              <TouchableOpacity style={styles.card} onPress={() => { setShowMnemonic(false); setScreen('mnemonic') }}>
+              <TouchableOpacity style={styles.card} onPress={() => { setShowMnemonic(false); setMnemonicUnlocked(false); setMnPass(''); setMnPassErr(''); setScreen('mnemonic') }}>
                 <View style={styles.rowBetween}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.title}>助记词</Text>
@@ -1562,13 +1588,40 @@ export default function App() {
               <TouchableOpacity onPress={() => setScreen('me')}><Text style={styles.link}>‹ 我的</Text></TouchableOpacity>
               <View style={styles.rowBetween}>
                 <Text style={styles.h2}>助记词</Text>
-                {identity.mnemonic ? (
+                {identity.mnemonic && mnemonicUnlocked ? (
                   <TouchableOpacity onPress={() => setShowMnemonic((v) => !v)}>
                     <Text style={styles.link}>{showMnemonic ? '隐藏' : '显示'}</Text>
                   </TouchableOpacity>
                 ) : null}
               </View>
-              {identity.mnemonic ? (
+              {identity.mnemonic && !mnemonicUnlocked ? (
+                <View style={styles.card}>
+                  {lockStatus.locked ? (
+                    <>
+                      <Text style={styles.muted}>查看助记词需验证本地密码</Text>
+                      <TextInput
+                        style={styles.input}
+                        value={mnPass}
+                        onChangeText={setMnPass}
+                        placeholder="本地密码"
+                        placeholderTextColor="#9e9587"
+                        secureTextEntry
+                      />
+                      {mnPassErr ? <Text style={styles.err}>{mnPassErr}</Text> : null}
+                      <TouchableOpacity style={styles.primary} disabled={mnBusy || !mnPass} onPress={() => void submitMnemonicVerify()}>
+                        <Text style={styles.primaryText}>{mnBusy ? '验证中…' : '验证'}</Text>
+                      </TouchableOpacity>
+                    </>
+                  ) : (
+                    <>
+                      <Text style={styles.muted}>你还没有设置本地密码，请先设置后再查看。</Text>
+                      <TouchableOpacity style={styles.primary} onPress={() => openLockSheet('set')}>
+                        <Text style={styles.primaryText}>设置本地密码</Text>
+                      </TouchableOpacity>
+                    </>
+                  )}
+                </View>
+              ) : identity.mnemonic ? (
                 <>
                   <Text style={styles.muted}>请离线抄写保存，不要截图或发送给他人。任何人拿到它都能冒充你。</Text>
                   <MnemonicWords mnemonic={identity.mnemonic} revealed={showMnemonic} />
