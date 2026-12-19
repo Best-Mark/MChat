@@ -1368,7 +1368,8 @@ export default function App() {
   }
 
   // 顶栏跟随场景切换（主流聊天应用同款）：会话=对方身份，子页=功能标题，三个主页面各是各的标题与动作
-  const pageTitle = tab === 'chats' ? t('会话') : tab === 'contacts' ? t('联系人') : t('我的')
+  // 标题即「最近会话」：会话页不再叠「会话/最近会话」双标签，正文整块就是会话列表
+  const pageTitle = tab === 'chats' ? t('最近会话') : tab === 'contacts' ? t('联系人') : t('我的')
   return (
     <div className="app-shell">
       <header className={`topbar${activeChat ? ' topbar-chat' : ''}`}>
@@ -1750,7 +1751,6 @@ export default function App() {
                   {t('本机模式 · 消息仅在当前浏览器内互通，无法跨设备送达')}
                 </div>
               )}
-              <div className="section-title">{t('最近会话')}</div>
               {chatPeers.length === 0 && (
                 <div className="card accent">
                   <p className="muted small">{t('还没有联系人。添加公钥后即可开始端到端加密聊天。')}</p>

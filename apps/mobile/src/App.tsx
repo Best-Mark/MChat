@@ -1275,7 +1275,7 @@ export default function App() {
         <>
           <View style={styles.header}>
             <Text style={styles.brand}>
-              {screen === 'chats' ? '会话' : screen === 'contacts' ? '联系人' : screen === 'backup' ? '备份文件' : screen === 'transfer' ? '聊天记录迁移' : screen === 'identity' ? '身份 · 密钥即账号' : screen === 'mnemonic' ? '助记词' : screen === 'password' ? '本地密码锁' : '我的'}
+              {screen === 'chats' ? '最近会话' : screen === 'contacts' ? '联系人' : screen === 'backup' ? '备份文件' : screen === 'transfer' ? '聊天记录迁移' : screen === 'identity' ? '身份 · 密钥即账号' : screen === 'mnemonic' ? '助记词' : screen === 'password' ? '本地密码锁' : '我的'}
             </Text>
             <View style={{ flex: 1 }} />
             <TouchableOpacity onPress={() => setQrOpen(true)}><Text style={styles.link}>我的二维码</Text></TouchableOpacity>
@@ -1283,7 +1283,6 @@ export default function App() {
         <ScrollView style={styles.flex} contentContainerStyle={styles.content}>
           {screen === 'chats' && (
             <>
-              <Text style={styles.section}>最近会话</Text>
               {chatPeers.length === 0 && <Text style={styles.muted}>还没有联系人，去「联系人」添加公钥。</Text>}
               {chatPeers.map((c) => {
                 const last = lastByChat.get(c.did)
