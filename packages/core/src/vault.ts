@@ -201,6 +201,11 @@ export async function listContacts(key: Uint8Array): Promise<Contact[]> {
   return out.filter((c): c is Contact => c !== null).sort((a, b) => b.createdAt - a.createdAt)
 }
 
+/** 删除联系人（自愈清理用：如误把自己加成联系人）；不存在则静默忽略 */
+export async function deleteContact(did: string): Promise<void> {
+  await (await driver()).del('contacts', did)
+}
+
 export async function setMeta(key: string, value: unknown): Promise<void> {
   await (await driver()).put('meta', key, { value })
 }

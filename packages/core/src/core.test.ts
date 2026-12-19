@@ -7,7 +7,7 @@ import { makeId, openMessage, sealMessage, toStored } from './messaging'
 import { createBackup, importBackup } from './backup'
 import { bindOutbox, dequeueOutbox, enqueueOutbox, listOutbox } from './outbox'
 import { RelayTransport, type RelaySocket, type RelaySocketFactory } from './relay-transport'
-import { burnMessages, listContacts, listMessages, putContact, putMessage, resetVaultForTest } from './vault'
+import { burnMessages, deleteContact, deleteMessage, listContacts, listMessages, putContact, putMessage, resetVaultForTest } from './vault'
 import type { Envelope, PlainMessage } from './types'
 import {
   changeLockPassword, getLockStatus, passwordStrengthError, removeLocalLock, setBiometricEnabled, setLocalLock,
@@ -129,6 +129,28 @@ describe('退出即焚', () => {
     await burnMessages()
     expect(await listMessages(alice.vaultKey)).toHaveLength(0)
     expect(await listContacts(alice.vaultKey)).toHaveLength(1)
+  })
+})
+
+describe('自愈清理', () => {
+  it('deleteContact 按 did 删除联系人，deleteMessage 删除指定消息', async () => {
+    await resetVaultForTest()
+    const alice = createIdentity()
+    const bob = createIdentity()
+    const selfContact = { did: alice.did, alias: '我自己', edPub: toHex(alice.edPub), xPub: alice.xPubHex, createdAt: 1 }
+    await putContact(selfContact, alice.vaultKey)
+    await putContact({ did: bob.did, alias: 'Bob', edPub: toHex(bob.edPub), xPub: bob.xPubHex, createdAt: 2 }, alice.vaultKey)
+    // 自发自收的脏消息（chatDid=自己）应可单独删除
+    const selfEnv = await sealMessage({ ...plain, from: alice.did, to: alice.did }, alice, alice.xPubHex)
+    await putMessage(toStored(selfEnv, 'out'), alice.vaultKey)
+    await deleteContact(alice.did)
+    await deleteMessage(selfEnv.id ?? '')
+    const cs = await listContacts(alice.vaultKey)
+    expect(cs.map((c) => c.did)).toEqual([bob.did])
+    expect(await listMessages(alice.vaultKey)).toHaveLength(0)
+    // 幂等：不存在的 did/id 再删不抛错
+    await deleteContact(alice.did)
+    await deleteMessage('no-such-id')
   })
 })
 

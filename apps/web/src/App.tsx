@@ -38,7 +38,7 @@ import { getBiometricStore } from '@nexuschat/core/platform'
 import { RelayTransport } from '@nexuschat/core/relay-transport'
 import { P2PTransport, type ReceivedFile, type Transport } from '@nexuschat/core/transport'
 import type { CallMedia, CallResult, CallSignal, Contact, PlainMessage, StoredMessage } from '@nexuschat/core/types'
-import { burnMessages, listContacts, listMessages, putContact, putMessage, setMessageStatus } from '@nexuschat/core/vault'
+import { burnMessages, deleteContact, deleteMessage, listContacts, listMessages, putContact, putMessage, setMessageStatus } from '@nexuschat/core/vault'
 import { t, getLang, setLang as setLangMod, onLangChange } from './i18n'
 import { APP_VERSION, compareVersions, downloadWithProgress, fetchSiteConfig, fmtBytes, siteConfigUrl, type SiteConfig } from './site-config'
 import { isLocalMode, relayUrls } from './relay-urls'
@@ -407,6 +407,11 @@ export default function App() {
       cs = []
       ms = []
     }
+    // 自愈：清掉「把自己误加成联系人」产生的自发自收脏数据（幂等，含历史存量）
+    for (const c of cs) if (c.did === me.did) await deleteContact(c.did)
+    for (const m of ms) if (m.chatDid === me.did) await deleteMessage(m.id)
+    cs = cs.filter((c) => c.did !== me.did)
+    ms = ms.filter((m) => m.chatDid !== me.did)
     contactsRef.current = cs
     seenIds.current = new Set(ms.map((m) => m.id))
     setContacts(cs)
@@ -438,6 +443,7 @@ export default function App() {
       tp.onEnvelope(async (env) => {
         const self = identityRef.current
         if (!self || env.to !== self.did) return
+        if (env.from === self.did) return // 自发自收回显：发出的一份已在时间线，绝不当「收到」再存
         if (env.id) {
           if (seenIds.current.has(env.id)) return // 补发/重复投递幂等
           seenIds.current.add(env.id)
@@ -812,6 +818,7 @@ export default function App() {
       const env = await sealMessage(body, identity, peer.xPub)
       const stored = toStored(env, 'out', body.media?.cid)
       await putMessage(stored, identity.vaultKey)
+      seenIds.current.add(stored.id) // 自己发出的 id 立即登记，回显/补发同 id 不再二次入库
       await enqueueOutbox(env, identity.vaultKey) // 先入队再发：对端不在线排队，ACK 后出队
       transport.current?.sendEnvelope(env)
       setMessages((prev) => [...prev, stored])
@@ -1265,6 +1272,8 @@ export default function App() {
   })()
   const unreadOf = (did: string) =>
     messages.reduce((n, m) => (m.chatDid === did && m.direction === 'in' && m.ts > (lastRead[did] || 0) ? n + 1 : n), 0)
+  // 附近设备=可加为联系人的他方设备：自己的设备（同 DID，含本账号其他设备）绝不出现，防止把自己加成联系人
+  const addablePeers = peers.filter((p) => p.did !== identity?.did)
   const isStranger = (did: string) => !contacts.some((c) => c.did === did)
   function openChat(c: Contact) {
     setActiveChat(c)
@@ -1788,8 +1797,8 @@ export default function App() {
                   <button className="btn slim" onClick={() => setSheet('qr')}>{t('查看二维码')}</button>
                 </div>
               </div>
-              <div className="section-title">{t('附近设备 · {n}', { n: peers.length })}</div>
-              {peers.map((p) => (
+              <div className="section-title">{t('附近设备 · {n}', { n: addablePeers.length })}</div>
+              {addablePeers.map((p) => (
                 <div className="card tight" key={p.did}>
                   <div className="row between">
                     <div className="grow"><div className="title-line">{p.name}</div><div className="sub-line mono ellipsis">{p.did.slice(0, 32)}…</div></div>
@@ -1799,7 +1808,7 @@ export default function App() {
                   </div>
                 </div>
               ))}
-              {peers.length === 0 && <div className="card"><p className="muted small">{t('打开另一个标签页/设备，3 秒内会在这里发现对方。')}</p></div>}
+              {addablePeers.length === 0 && <div className="card"><p className="muted small">{t('打开另一个标签页/设备，3 秒内会在这里发现对方。')}</p></div>}
               <div className="section-title">{t('联系人 · {n}', { n: contacts.length })}</div>
               {contacts.map((c) => (
                 <div className="list-item" key={c.did} onClick={() => { openChat(c) }}>
@@ -2391,6 +2400,10 @@ export default function App() {
 
   async function addContactFor(did: string, name: string) {
     if (!identity) return
+    if (did === identity.did) {
+      showToast(t('不能添加自己为联系人'), 'error')
+      return
+    }
     let contact: Contact
     try {
       contact = contactFromDid(did, name)

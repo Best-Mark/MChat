@@ -11,7 +11,7 @@ import { QrView } from './QrView'
 import {
   bindOutbox, burnMessages, changeLockPassword, clearPersistedIdentity, contactDisplayName, contactFromDid, contactFromQr, createBackup,
   createIdentity, emptyProfile, enqueueOutbox, fromB64, getDeviceAddr, getLockStatus, identityFingerprint, identityFromMnemonic, identityQrPayload,
-  importBackup, listContacts, listMessages, loadPersistedIdentity, loadProfile, makeId, openMessage, parseTransferQr, passwordStrengthError,
+  importBackup, deleteContact, deleteMessage, listContacts, listMessages, loadPersistedIdentity, loadProfile, makeId, openMessage, parseTransferQr, passwordStrengthError,
   persistIdentity, putContact, putMessage, qrAvatarOf, randomBytes, recordToStored, RelayTransport, saveProfile, sealMessage,
   setBiometricEnabled, setLocalLock, shortDid, toB64, toHex, toStored, transferQrPayload, unlockWithBiometric, unlockWithPassword,
   type Contact, type IdentityMaterial, type LockStatus, type Peer, type PlainMessage, type Profile, type TransferPairing,
@@ -280,6 +280,11 @@ export default function App() {
       cs = []
       ms = []
     }
+    // 自愈：清掉「把自己误加成联系人」产生的自发自收脏数据（幂等，含历史存量）
+    for (const c of cs) if (c.did === me.did) await deleteContact(c.did)
+    for (const m of ms) if (m.chatDid === me.did) await deleteMessage(m.id)
+    cs = cs.filter((c) => c.did !== me.did)
+    ms = ms.filter((m) => m.chatDid !== me.did)
     contactsRef.current = cs
     seenIds.current = new Set(ms.map((m) => m.id))
     setContacts(cs)
@@ -305,6 +310,7 @@ export default function App() {
       t.onEnvelope(async (env) => {
         const self = identityRef.current
         if (!self || env.to !== self.did) return
+        if (env.from === self.did) return // 自发自收回显：发出的一份已在时间线，绝不当「收到」再存
         if (env.id) {
           if (seenIds.current.has(env.id)) return // 补发/重复投递幂等
           seenIds.current.add(env.id)
@@ -587,6 +593,7 @@ export default function App() {
       const env = await sealMessage(body, identity, activeChat.xPub)
       const stored = toStored(env, 'out')
       await putMessage(stored, identity.vaultKey)
+      seenIds.current.add(stored.id) // 自己发出的 id 立即登记，回显/补发同 id 不再二次入库
       await enqueueOutbox(env, identity.vaultKey) // 先入队再发：对端不在线排队，ACK 后出队
       transport.current?.sendEnvelope(env)
       setMessages((prev) => [...prev, stored])
@@ -640,6 +647,7 @@ export default function App() {
       const env = await sealMessage(body, identity, activeChat.xPub)
       const stored = toStored(env, 'out')
       await putMessage(stored, identity.vaultKey)
+      seenIds.current.add(stored.id) // 自己发出的 id 立即登记，回显/补发同 id 不再二次入库
       await enqueueOutbox(env, identity.vaultKey) // 先入队再发：对端不在线排队，ACK 后出队
       transport.current?.sendEnvelope(env)
       setMessages((prev) => [...prev, stored])
@@ -686,6 +694,7 @@ export default function App() {
       const env = await sealMessage(body, self, peer.xPub)
       const stored = toStored(env, 'out')
       await putMessage(stored, self.vaultKey)
+      seenIds.current.add(stored.id) // 自己发出的 id 立即登记，回显/补发同 id 不再二次入库
       await enqueueOutbox(env, self.vaultKey) // 摘要可补发：对端离线也能收到通话记录
       transport.current?.sendEnvelope(env)
       setMessages((prev) => [...prev, stored])
@@ -891,6 +900,7 @@ export default function App() {
       const env = await sealMessage(body, me, contact.xPub)
       const stored = toStored(env, 'out')
       await putMessage(stored, me.vaultKey)
+      seenIds.current.add(stored.id) // 自己发出的 id 立即登记，回显/补发同 id 不再二次入库
       await enqueueOutbox(env, me.vaultKey)
       transport.current?.sendEnvelope(env)
       setMessages((prev) => [...prev, stored])
@@ -1196,6 +1206,8 @@ export default function App() {
     }
     return [...map.values()].sort((a, b) => (lastByChat.get(b.did)?.ts ?? 0) - (lastByChat.get(a.did)?.ts ?? 0))
   })()
+  // 附近设备=可加为联系人的他方设备：自己的设备（同 DID，含本账号其他设备）绝不出现，防止把自己加成联系人
+  const addablePeers = peers.filter((p) => p.did !== identity?.did)
   const isStranger = (did: string) => !contacts.some((c) => c.did === did)
 
   return (
@@ -1220,6 +1232,7 @@ export default function App() {
             {isStranger(activeChat.did) && (
               <TouchableOpacity style={styles.primarySmall} onPress={() => { void (async () => {
                 const c = contactFromDid(activeChat.did, contactDisplayName(activeChat))
+                if (c.did === identity.did) { notify('添加失败', '不能添加自己为联系人'); return }
                 const existed = contacts.some((x) => x.did === c.did)
                 await putContact(c, identity.vaultKey)
                 await reload(identity)
@@ -1304,8 +1317,8 @@ export default function App() {
           )}
           {screen === 'contacts' && (
             <>
-              <Text style={styles.section}>附近设备 · {peers.length}</Text>
-              {peers.map((p) => (
+              <Text style={styles.section}>附近设备 · {addablePeers.length}</Text>
+              {addablePeers.map((p) => (
                 <TouchableOpacity key={p.did} style={styles.card} onPress={() => { setDidInput(p.did); setAliasInput(p.name) }}>
                   <Text style={styles.title}>{p.name}</Text>
                   <Text style={styles.muted}>{p.did.slice(0, 26)}…</Text>
