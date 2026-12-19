@@ -1,4 +1,5 @@
 import { t } from './i18n'
+import { relayUrls } from './relay-urls'
 /** 站点配置（管理后台 /relay/admin 维护）：公告、自定义参数、各端版本与安装包地址。域名一律动态推导，不写死。 */
 export type DownloadItem = {
   id: string
@@ -26,12 +27,9 @@ export type SiteConfig = {
 /** 当前 Web 端版本号（与 apps/web/package.json 的 version 保持同步） */
 export const APP_VERSION = '0.1.0'
 
-/** 由 VITE_RELAY_URLS 推导配置接口地址；未配置时走当前站点相对路径（同域反代 /relay） */
+/** 由 relay 地址推导配置接口地址（relay-urls.ts 唯一真相源）；本机模式走当前站点相对路径（同域反代 /relay） */
 export function siteConfigUrl(): string {
-  const raw = String(import.meta.env.VITE_RELAY_URLS ?? '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean)[0]
+  const raw = relayUrls()[0] || ''
   if (raw) {
     try {
       return `${new URL(raw.replace(/^ws/i, 'http')).origin}/relay/config`

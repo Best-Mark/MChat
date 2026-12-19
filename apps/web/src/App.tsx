@@ -41,6 +41,7 @@ import type { CallMedia, CallResult, CallSignal, Contact, PlainMessage, StoredMe
 import { burnMessages, listContacts, listMessages, putContact, putMessage, setMessageStatus } from '@nexuschat/core/vault'
 import { t, getLang, setLang as setLangMod, onLangChange } from './i18n'
 import { APP_VERSION, compareVersions, downloadWithProgress, fetchSiteConfig, fmtBytes, siteConfigUrl, type SiteConfig } from './site-config'
+import { isLocalMode, relayUrls } from './relay-urls'
 
 type Tab = 'chats' | 'contacts' | 'me'
 type PeerView = { did: string; name: string; addr: string; lastSeen: number }
@@ -422,12 +423,9 @@ export default function App() {
     await reload(me)
     if (!transport.current) {
       const deviceName = t('设备-{id}', { id: addr.slice(-6).toUpperCase() })
-      const relayUrls = String(import.meta.env.VITE_RELAY_URLS ?? '')
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)
-      const tp: Transport = relayUrls.length
-        ? new RelayTransport(me.did, deviceName, relayUrls, undefined, addr)
+      const urls = relayUrls()
+      const tp: Transport = urls.length
+        ? new RelayTransport(me.did, deviceName, urls, undefined, addr)
         : new P2PTransport(me.did, deviceName, addr)
       transport.current = tp
       bindOutbox(tp, me.vaultKey) // ACK 出队 + 对端上线自动补发未确认信封
@@ -1688,6 +1686,11 @@ export default function App() {
         <div className="content">
           {tab === 'chats' && (
             <>
+              {isLocalMode && (
+                <div className="warn-box" style={{ marginBottom: 12 }}>
+                  {t('本机模式 · 消息仅在当前浏览器内互通，无法跨设备送达')}
+                </div>
+              )}
               <div className="section-title">{t('最近会话')}</div>
               {chatPeers.length === 0 && (
                 <div className="card accent">

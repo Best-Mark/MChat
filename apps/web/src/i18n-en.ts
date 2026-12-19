@@ -265,6 +265,7 @@ export const EN: Record<string, string> = {
   '未设置 · 请设置本地密码': 'Not set · please set a local password',
   '未设置昵称': 'No nickname set',
   '本地优先': 'Local-first',
+  '本机模式 · 消息仅在当前浏览器内互通，无法跨设备送达': 'Local mode · messages stay within this browser and cannot reach other devices',
   '本地密码': 'Local password',
   '本地密码与身份已清除，请用助记词重新导入': 'Local password and identity cleared — re-import with your mnemonic',
   '本地密码与面容/指纹只保存在这台设备上，不上传、不可恢复，用于快速解锁，不能替代助记词身份。忘记密码可在解锁页用助记词重新导入。':
