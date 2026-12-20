@@ -288,7 +288,7 @@ export default function App() {
   const [dl, setDl] = useState<{ done: number; total: number | null } | null>(null)
   const dlAbort = useRef<AbortController | null>(null)
   /** 「我的」二级页：菜单层级，点进去再操作 */
-  const [subView, setSubView] = useState<'backup' | 'transfer' | 'about' | 'identity' | 'mnemonic' | 'password' | null>(null)
+  const [subView, setSubView] = useState<'backup' | 'transfer' | 'about' | 'identity' | 'mnemonic' | 'password' | 'notify' | null>(null)
   const [inputMode, setInputMode] = useState<'text' | 'voice'>('text')
   const [emojiOpen, setEmojiOpen] = useState(false)
   const [recording, setRecording] = useState(false)
@@ -668,6 +668,25 @@ export default function App() {
     } finally {
       setMnAttachBusy(false)
     }
+  }
+
+  /** 通知/提示音开关：子页与「我的」入口共用同一处理，避免两处口径漂移 */
+  function toggleNotifyPref() {
+    const next = !notifyPref.enabled
+    notifyPref.enabled = next
+    if (next && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      void Notification.requestPermission().catch(() => { /* 拒绝则只留提示音 */ })
+    }
+    showToast(next ? t('消息通知已开启') : t('消息通知已关闭'), 'ok')
+    setNotifyTick((n) => n + 1)
+  }
+
+  function toggleSoundPref() {
+    const next = !soundPref.enabled
+    soundPref.enabled = next
+    if (next) playBeep() // 开启即时试听，确认音量环境
+    showToast(next ? t('消息提示音已开启') : t('消息提示音已关闭'), 'ok')
+    setNotifyTick((n) => n + 1)
   }
 
   async function bioUnlock() {
@@ -1492,12 +1511,12 @@ export default function App() {
               <div className="sub-line">{t('项目说明')}</div>
             </div>
           </>
-        ) : subView === 'identity' || subView === 'mnemonic' || subView === 'password' ? (
+        ) : subView === 'identity' || subView === 'mnemonic' || subView === 'password' || subView === 'notify' ? (
           <>
             <button className="icon-btn" title={t('返回')} onClick={() => setSubView(null)}>‹</button>
             <div className="grow">
-              <div className="title-line">{subView === 'identity' ? t('身份 · 密钥即账号') : subView === 'mnemonic' ? t('助记词') : t('本地密码锁')}</div>
-              <div className="sub-line">{subView === 'identity' ? t('DID · 公钥指纹') : subView === 'mnemonic' ? t('请离线备份 · 请勿泄露') : lockStatus.locked ? t('已启用 · 密码只存本机') : t('未设置 · 请设置本地密码')}</div>
+              <div className="title-line">{subView === 'identity' ? t('身份 · 密钥即账号') : subView === 'mnemonic' ? t('助记词') : subView === 'password' ? t('本地密码锁') : t('消息通知与提示音')}</div>
+              <div className="sub-line">{subView === 'identity' ? t('DID · 公钥指纹') : subView === 'mnemonic' ? t('请离线备份 · 请勿泄露') : subView === 'password' ? (lockStatus.locked ? t('已启用 · 密码只存本机') : t('未设置 · 请设置本地密码')) : t('提醒方式 · 本机设置')}</div>
             </div>
           </>
         ) : (
@@ -1818,6 +1837,41 @@ export default function App() {
             </div>
           )}
         </div>
+      ) : subView === 'notify' ? (
+        <div className="content">
+          <div className="card">
+            <div className="section-title" style={{ marginTop: 0 }}>{t('提醒方式')}</div>
+            <button
+              key={notifyTick}
+              className="list-item"
+              onClick={toggleNotifyPref}
+            >
+              <div className="grow">
+                <div className="title-line">{t('消息通知')}</div>
+                <div className="sub-line">{t('来消息时弹系统通知；关闭后仍保留未读角标')}</div>
+              </div>
+              <span className={`chip ${notifyPref.enabled ? 'cur' : ''}`}>{notifyPref.enabled ? t('已开启') : t('已关闭')}</span>
+            </button>
+            <button
+              key={`sound-${notifyTick}`}
+              className="list-item"
+              onClick={toggleSoundPref}
+            >
+              <div className="grow">
+                <div className="title-line">{t('消息提示音')}</div>
+                <div className="sub-line">{t('来消息时播放提示音')}</div>
+              </div>
+              <span className={`chip ${soundPref.enabled ? 'cur' : ''}`}>{soundPref.enabled ? t('已开启') : t('已关闭')}</span>
+            </button>
+            <div className="divider" />
+            <button className="btn slim" onClick={() => playBeep()}>{t('试听提示音')}</button>
+            <p className="muted small" style={{ lineHeight: 1.7, marginBottom: 0 }}>
+              {typeof Notification !== 'undefined' && Notification.permission === 'denied'
+                ? t('系统通知权限已被拒绝，可在浏览器地址栏的站点设置中重新允许。')
+                : t('提示音由本机生成，不依赖音频文件；来电振铃也跟随此开关。')}
+            </p>
+          </div>
+        </div>
       ) : subView === 'password' ? (
         <div className="content">
           <div className="card">
@@ -1945,41 +1999,12 @@ export default function App() {
                 </div>
                 <span className="chip cur">{getLang() === 'zh' ? '中文' : 'English'}</span>
               </button>
-              <button
-                key={notifyTick}
-                className="list-item"
-                onClick={() => {
-                  const next = !notifyPref.enabled
-                  notifyPref.enabled = next
-                  if (next && typeof Notification !== 'undefined' && Notification.permission === 'default') {
-                    void Notification.requestPermission().catch(() => { /* 拒绝则只留提示音 */ })
-                  }
-                  showToast(next ? t('消息通知已开启') : t('消息通知已关闭'), 'ok')
-                  setNotifyTick((n) => n + 1)
-                }}
-              >
+              <button key={notifyTick} className="list-item" onClick={() => setSubView('notify')}>
                 <div className="grow">
-                  <div className="title-line">{t('消息通知')}</div>
-                  <div className="sub-line">{t('来消息时弹系统通知；关闭后仍保留未读角标')}</div>
+                  <div className="title-line">{t('消息通知与提示音')}</div>
+                  <div className="sub-line">{t('系统通知 · 提示音 · 来电振铃')}</div>
                 </div>
-                <span className={`chip ${notifyPref.enabled ? 'cur' : ''}`}>{notifyPref.enabled ? t('已开启') : t('已关闭')}</span>
-              </button>
-              <button
-                key={`sound-${notifyTick}`}
-                className="list-item"
-                onClick={() => {
-                  const next = !soundPref.enabled
-                  soundPref.enabled = next
-                  if (next) playBeep() // 开启即时试听，确认音量环境
-                  showToast(next ? t('消息提示音已开启') : t('消息提示音已关闭'), 'ok')
-                  setNotifyTick((n) => n + 1)
-                }}
-              >
-                <div className="grow">
-                  <div className="title-line">{t('消息提示音')}</div>
-                  <div className="sub-line">{t('来消息时播放提示音')}</div>
-                </div>
-                <span className={`chip ${soundPref.enabled ? 'cur' : ''}`}>{soundPref.enabled ? t('已开启') : t('已关闭')}</span>
+                <span className="muted">›</span>
               </button>
 
               <div className="section-title">{t('身份')}</div>
