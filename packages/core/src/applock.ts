@@ -1,7 +1,7 @@
 import { pbkdf2 } from '@noble/hashes/pbkdf2'
 import { sha256 } from '@noble/hashes/sha256'
 import { aesDecrypt, aesEncrypt, fromB64, fromHex, fromUtf8, randomBytes, toB64, toHex, utf8 } from './crypto'
-import { BIOMETRIC_KEY, identityFromSeed, LOCK_KEY, MNEMONIC_KEY, SEED_KEY, type IdentityMaterial } from './identity'
+import { BIOMETRIC_KEY, identityFromMnemonic, identityFromSeed, LOCK_KEY, MNEMONIC_KEY, SEED_KEY, type IdentityMaterial } from './identity'
 import { getBiometricStore, getSecureStore } from './platform'
 
 type LockConfig = {
@@ -198,4 +198,30 @@ export async function removeLocalLock(password: string): Promise<void> {
   await store.removeItem(LOCK_KEY)
   const biometric = getBiometricStore()
   if (biometric) await biometric.clear(BIOMETRIC_KEY)
+}
+
+/**
+ * 为当前身份补录助记词：录入的助记词必须与本机身份同源（种子一致）才收录。
+ * 存量身份建号时未留存助记词的补救通道——收录后与正常身份一样随时可查。
+ * 已启用本地密码时需提供密码：助记词与种子一样随锁封装，绝不留明文。
+ */
+export async function attachMnemonic(mnemonic: string, password?: string): Promise<void> {
+  const words = mnemonic.trim().replace(/\s+/g, ' ')
+  const id = identityFromMnemonic(words) // 非法助记词在此抛错
+  const config = await readLockConfig()
+  const store = getSecureStore()
+  if (config) {
+    const verified = await unlockWithPassword(password ?? '')
+    if (!verified) throw new Error('本地密码错误')
+    if (toHex(verified.seed) !== toHex(id.seed)) throw new Error('助记词与当前身份不匹配')
+    // 重新封装：助记词并入锁配置后明文下架（setLocalLock 尾部统一清除）
+    await store.setItem(SEED_KEY, toHex(id.seed))
+    await store.setItem(MNEMONIC_KEY, words)
+    await setLocalLock(password as string, config.biometric)
+  } else {
+    const raw = await store.getItem(SEED_KEY)
+    if (!raw) throw new Error('当前没有可补录的身份')
+    if (toHex(id.seed) !== raw.toLowerCase()) throw new Error('助记词与当前身份不匹配')
+    await store.setItem(MNEMONIC_KEY, words)
+  }
 }

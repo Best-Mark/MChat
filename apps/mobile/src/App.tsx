@@ -9,7 +9,7 @@ import RNFS from 'react-native-fs'
 import NativeImageEditor from 'react-native/Libraries/Image/NativeImageEditor'
 import { QrView } from './QrView'
 import {
-  bindOutbox, burnMessages, changeLockPassword, clearPersistedIdentity, contactDisplayName, contactFromDid, contactFromQr, createBackup,
+  attachMnemonic, bindOutbox, burnMessages, changeLockPassword, clearPersistedIdentity, contactDisplayName, contactFromDid, contactFromQr, createBackup,
   createIdentity, emptyProfile, enqueueOutbox, fromB64, getDeviceAddr, getLockStatus, identityFingerprint, identityFromMnemonic, identityQrPayload,
   importBackup, deleteContact, deleteMessage, listContacts, listMessages, loadPersistedIdentity, loadProfile, makeId, openMessage, parseTransferQr, passwordStrengthError,
   persistIdentity, putContact, putMessage, qrAvatarOf, randomBytes, recordToStored, RelayTransport, saveProfile, sealMessage,
@@ -172,6 +172,12 @@ export default function App() {
   const [mnPass, setMnPass] = useState('')
   const [mnPassErr, setMnPassErr] = useState('')
   const [mnBusy, setMnBusy] = useState(false)
+  /** 补录助记词（存量身份建号时未留存的补救通道）：录入表单 */
+  const [mnAttachOpen, setMnAttachOpen] = useState(false)
+  const [mnAttachText, setMnAttachText] = useState('')
+  const [mnAttachPass, setMnAttachPass] = useState('')
+  const [mnAttachErr, setMnAttachErr] = useState('')
+  const [mnAttachBusy, setMnAttachBusy] = useState(false)
   /** 个人资料（头像/昵称）：只存本机，随公钥二维码点对点交换 */
   const [profile, setProfile] = useState<Profile>(emptyProfile())
   const [profileDraft, setProfileDraft] = useState<Profile>(emptyProfile())
@@ -470,6 +476,28 @@ export default function App() {
       setMnPassErr((e as Error).message || '验证失败，请重试')
     } finally {
       setMnBusy(false)
+    }
+  }
+
+  /** 补录助记词：必须与当前身份同源才收录；已启用本地密码时随锁封装，绝不留明文 */
+  async function submitMnemonicAttach() {
+    if (mnAttachBusy || !mnAttachText.trim()) return
+    setMnAttachBusy(true)
+    setMnAttachErr('')
+    try {
+      await attachMnemonic(mnAttachText, lockStatus.locked ? mnAttachPass : undefined)
+      const words = mnAttachText.trim().replace(/\s+/g, ' ')
+      if (identity) setIdentity({ ...identity, mnemonic: words })
+      setMnemonicUnlocked(true)
+      setShowMnemonic(true)
+      setMnAttachText('')
+      setMnAttachPass('')
+      setMnAttachOpen(false)
+      notify('助记词已保存到这台设备')
+    } catch (e) {
+      setMnAttachErr((e as Error).message || '验证失败，请重试')
+    } finally {
+      setMnAttachBusy(false)
     }
   }
 
@@ -1629,6 +1657,46 @@ export default function App() {
               ) : (
                 <View style={styles.card}>
                   <Text style={styles.muted}>这台设备未留存助记词，无法在此查看。助记词在创建身份时展示过，是唯一恢复凭证——请确认你已妥善备份。</Text>
+                  {!mnAttachOpen ? (
+                    <TouchableOpacity style={styles.btn} onPress={() => { setMnAttachOpen(true); setMnAttachErr('') }}>
+                      <Text style={styles.btnText}>录入助记词</Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <>
+                      <Text style={[styles.muted, { marginTop: 10 }]}>如果你建号时抄写了助记词，可在此录入保存，之后随时可查看。</Text>
+                      <TextInput
+                        style={[styles.input, { minHeight: 76 }]}
+                        multiline
+                        value={mnAttachText}
+                        onChangeText={setMnAttachText}
+                        placeholder="例如：orbit witness cobalt …"
+                        placeholderTextColor="#9e9587"
+                        autoCapitalize="none"
+                        autoCorrect={false}
+                      />
+                      {lockStatus.locked && (
+                        <TextInput
+                          style={styles.input}
+                          value={mnAttachPass}
+                          onChangeText={setMnAttachPass}
+                          placeholder="本地密码（加密保存需要）"
+                          placeholderTextColor="#9e9587"
+                          secureTextEntry
+                        />
+                      )}
+                      {mnAttachErr ? <Text style={styles.err}>{mnAttachErr}</Text> : null}
+                      <TouchableOpacity
+                        style={styles.primary}
+                        disabled={mnAttachBusy || !mnAttachText.trim() || (lockStatus.locked && !mnAttachPass)}
+                        onPress={() => void submitMnemonicAttach()}
+                      >
+                        <Text style={styles.primaryText}>{mnAttachBusy ? '验证中…' : '验证并保存'}</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={styles.btn} disabled={mnAttachBusy} onPress={() => { setMnAttachOpen(false); setMnAttachErr('') }}>
+                        <Text style={styles.btnText}>取消</Text>
+                      </TouchableOpacity>
+                    </>
+                  )}
                 </View>
               )}
             </>

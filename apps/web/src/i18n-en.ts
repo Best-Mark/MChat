@@ -71,6 +71,11 @@ export const EN: Record<string, string> = {
   '验证': 'Verify',
   '验证中…': 'Verifying…',
   '验证失败，请重试': 'Verification failed, please retry',
+  '录入助记词': 'Enter mnemonic',
+  '如果你建号时抄写了助记词，可在此录入保存，之后随时可查看。':
+    'If you wrote down your mnemonic when the identity was created, enter it here to save it — then you can view it anytime.',
+  '验证并保存': 'Verify & save',
+  '助记词已保存到这台设备': 'Mnemonic saved on this device',
   '今天': 'Today',
   '从文件导入备份': 'Import backup from file',
   '会话': 'Chats',

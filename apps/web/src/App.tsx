@@ -12,7 +12,7 @@ import { WebRtcCall } from './call-rtc'
 import { createBackup, importBackup, recordToStored } from '@nexuschat/core/backup'
 import { getDeviceAddr } from '@nexuschat/core/device'
 import {
-  changeLockPassword, getLockStatus, passwordStrengthError, setBiometricEnabled, setLocalLock,
+  attachMnemonic, changeLockPassword, getLockStatus, passwordStrengthError, setBiometricEnabled, setLocalLock,
   unlockWithBiometric, unlockWithPassword, type LockStatus,
 } from '@nexuschat/core/applock'
 import { fromB64, randomBytes, toB64, toHex } from '@nexuschat/core/crypto'
@@ -265,6 +265,12 @@ export default function App() {
   const [mnPass, setMnPass] = useState('')
   const [mnPassErr, setMnPassErr] = useState('')
   const [mnBusy, setMnBusy] = useState(false)
+  /** 补录助记词（存量身份建号时未留存的补救通道）：录入表单 */
+  const [mnAttachOpen, setMnAttachOpen] = useState(false)
+  const [mnAttachText, setMnAttachText] = useState('')
+  const [mnAttachPass, setMnAttachPass] = useState('')
+  const [mnAttachErr, setMnAttachErr] = useState('')
+  const [mnAttachBusy, setMnAttachBusy] = useState(false)
   /** 退出登录确认：必须手动输入指定短语（不接受粘贴）才能点确认 */
   const [logoutAck, setLogoutAck] = useState('')
   /** 个人资料（头像/昵称）：只存本机，随公钥二维码点对点交换 */
@@ -635,6 +641,28 @@ export default function App() {
       setMnPassErr((e as Error).message || t('验证失败，请重试'))
     } finally {
       setMnBusy(false)
+    }
+  }
+
+  /** 补录助记词：必须与当前身份同源才收录；已启用本地密码时随锁封装，绝不留明文 */
+  async function submitMnemonicAttach() {
+    if (mnAttachBusy || !mnAttachText.trim()) return
+    setMnAttachBusy(true)
+    setMnAttachErr('')
+    try {
+      await attachMnemonic(mnAttachText, lockStatus.locked ? mnAttachPass : undefined)
+      const words = mnAttachText.trim().replace(/\s+/g, ' ')
+      if (identity) setIdentity({ ...identity, mnemonic: words })
+      setMnemonicUnlocked(true)
+      setShowMnemonic(true)
+      setMnAttachText('')
+      setMnAttachPass('')
+      setMnAttachOpen(false)
+      showToast(t('助记词已保存到这台设备'), 'ok')
+    } catch (e) {
+      setMnAttachErr((e as Error).message || t('验证失败，请重试'))
+    } finally {
+      setMnAttachBusy(false)
     }
   }
 
@@ -1783,6 +1811,34 @@ export default function App() {
             <div className="card">
               <div className="title-line">{t('助记词')}</div>
               <p className="muted small" style={{ lineHeight: 1.8 }}>{t('这台设备未留存助记词，无法在此查看。助记词在创建身份时展示过，是唯一恢复凭证——请确认你已妥善备份。')}</p>
+              {!mnAttachOpen ? (
+                <button className="btn" onClick={() => { setMnAttachOpen(true); setMnAttachErr('') }}>{t('录入助记词')}</button>
+              ) : (
+                <>
+                  <p className="muted small" style={{ lineHeight: 1.8 }}>{t('如果你建号时抄写了助记词，可在此录入保存，之后随时可查看。')}</p>
+                  <label>{t('助记词')}</label>
+                  <textarea className="field" rows={3} value={mnAttachText} onChange={(e) => setMnAttachText(e.target.value)} placeholder={t('例如：orbit witness cobalt …')} />
+                  {lockStatus.locked && (
+                    <>
+                      <label>{t('本地密码')}</label>
+                      <input
+                        className="field"
+                        type="password"
+                        value={mnAttachPass}
+                        onChange={(e) => setMnAttachPass(e.target.value)}
+                        placeholder={t('输入本地密码')}
+                        autoComplete="current-password"
+                      />
+                    </>
+                  )}
+                  {mnAttachErr && <p className="small" style={{ color: 'var(--danger)', marginTop: 10 }}>{mnAttachErr}</p>}
+                  <div style={{ height: 16 }} />
+                  <div className="row">
+                    <button className="btn" disabled={mnAttachBusy} onClick={() => { setMnAttachOpen(false); setMnAttachErr('') }}>{t('取消')}</button>
+                    <button className="btn primary" disabled={mnAttachBusy || !mnAttachText.trim() || (lockStatus.locked && !mnAttachPass)} onClick={() => void submitMnemonicAttach()}>{mnAttachBusy ? t('验证中…') : t('验证并保存')}</button>
+                  </div>
+                </>
+              )}
             </div>
           )}
         </div>

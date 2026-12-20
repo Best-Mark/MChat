@@ -10,7 +10,7 @@ import { RelayTransport, type RelaySocket, type RelaySocketFactory } from './rel
 import { burnMessages, deleteContact, deleteMessage, listContacts, listMessages, putContact, putMessage, resetVaultForTest } from './vault'
 import type { Envelope, PlainMessage } from './types'
 import {
-  changeLockPassword, getLockStatus, passwordStrengthError, removeLocalLock, setBiometricEnabled, setLocalLock,
+  attachMnemonic, changeLockPassword, getLockStatus, passwordStrengthError, removeLocalLock, setBiometricEnabled, setLocalLock,
   unlockWithBiometric, unlockWithPassword,
 } from './applock'
 import { getSecureStore, setBiometricStore } from './platform'
@@ -374,6 +374,39 @@ describe('助记词留存', () => {
     expect(await getSecureStore().getItem(MNEMONIC_KEY)).toBeNull()
     await clearPersistedIdentity()
   })
+
+  it('补录助记词：同源收录可读回，异源/非法拒绝', async () => {
+    await clearPersistedIdentity()
+    const legacy = identityFromSeed(createIdentity().seed) // 仅种子的存量身份
+    await persistIdentity(legacy)
+    expect((await loadPersistedIdentity())?.mnemonic).toBe('')
+    await expect(attachMnemonic(createIdentity().mnemonic)).rejects.toThrow('助记词与当前身份不匹配')
+    await expect(attachMnemonic('not a mnemonic')).rejects.toThrow()
+    expect((await loadPersistedIdentity())?.mnemonic).toBe('')
+    // 同源补录：需要能从种子找回助记词——用原身份助记词
+    const full = createIdentity()
+    await clearPersistedIdentity()
+    await persistIdentity(identityFromSeed(full.seed))
+    await attachMnemonic(full.mnemonic)
+    expect((await loadPersistedIdentity())?.mnemonic).toBe(full.mnemonic)
+    await clearPersistedIdentity()
+  })
+
+  it('补录助记词（已加锁）：验密码后重新封装，异源与错密码拒绝', async () => {
+    await clearPersistedIdentity()
+    const full = createIdentity()
+    await persistIdentity(identityFromSeed(full.seed)) // 模拟存量身份：无助记词
+    await setLocalLock('attach-pass-1', false)
+    await expect(attachMnemonic(full.mnemonic, 'wrong-pass')).rejects.toThrow('本地密码错误')
+    await expect(attachMnemonic(createIdentity().mnemonic, 'attach-pass-1')).rejects.toThrow('助记词与当前身份不匹配')
+    await attachMnemonic(full.mnemonic, 'attach-pass-1')
+    const unlocked = await unlockWithPassword('attach-pass-1')
+    expect(unlocked?.did).toBe(full.did)
+    expect(unlocked?.mnemonic).toBe(full.mnemonic)
+    // 明文助记词不落地（随锁封装）
+    expect(await getSecureStore().getItem(MNEMONIC_KEY)).toBeNull()
+    await clearPersistedIdentity()
+  }, 30000)
 })
 
 describe('个人资料（头像/昵称）', () => {
