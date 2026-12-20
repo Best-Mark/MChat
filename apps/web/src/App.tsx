@@ -641,7 +641,7 @@ export default function App() {
         return
       }
       setMnemonicUnlocked(true)
-      setShowMnemonic(true)
+      setShowMnemonic(false) // 验证通过默认打码，点「显示」再露词
       setMnPass('')
     } catch (e) {
       setMnPassErr((e as Error).message || t('验证失败，请重试'))
