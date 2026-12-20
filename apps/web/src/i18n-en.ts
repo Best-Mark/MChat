@@ -63,8 +63,8 @@ export const EN: Record<string, string> = {
   '请离线备份 · 请勿泄露': 'Back it up offline · never share it',
   '请离线抄写保存，不要截图或发送给他人。任何人拿到它都能冒充你。':
     'Write it down offline. Never screenshot or send it to anyone — anyone who obtains it can impersonate you.',
-  '这台设备未留存助记词，无法在此查看。助记词在创建身份时展示过，是唯一恢复凭证——请确认你已妥善备份。':
-    'This device does not keep your mnemonic, so it cannot be shown here. The mnemonic was displayed when the identity was created and is the only recovery credential — make sure you have backed it up safely.',
+  '这台设备未留存助记词，无法在此查看。助记词在创建身份时展示过，是唯一恢复凭证——请确认你已妥善备份。未留存时，登录后可按提示录入保存。':
+    'This device does not keep your mnemonic, so it cannot be shown here. The mnemonic was displayed when the identity was created and is the only recovery credential — make sure you have backed it up safely. If it is missing, you can enter it after signing in.',
   '查看助记词需验证本地密码': 'Enter your local password to view the mnemonic',
   '你还没有设置本地密码，请先设置后再查看。':
     'You have not set a local password yet. Set one before viewing.',
@@ -72,8 +72,9 @@ export const EN: Record<string, string> = {
   '验证中…': 'Verifying…',
   '验证失败，请重试': 'Verification failed, please retry',
   '录入助记词': 'Enter mnemonic',
-  '如果你建号时抄写了助记词，可在此录入保存，之后随时可查看。':
-    'If you wrote down your mnemonic when the identity was created, enter it here to save it — then you can view it anytime.',
+  '这台设备未留存助记词。若你建号时抄写了备份，可在此录入保存，之后在「我的 → 助记词」随时可查看。':
+    'This device does not keep your mnemonic. If you wrote it down when the identity was created, enter it here to save it — then view it anytime under Me → Mnemonic.',
+  '暂不录入': 'Not now',
   '验证并保存': 'Verify & save',
   '助记词已保存到这台设备': 'Mnemonic saved on this device',
   '今天': 'Today',

@@ -222,7 +222,7 @@ export default function App() {
   const [draft, setDraft] = useState('')
   const [peers, setPeers] = useState<PeerView[]>([])
   const [toast, setToast] = useState<Toast | null>(null)
-  const [sheet, setSheet] = useState<'add' | 'qr' | 'logout' | 'media' | 'lock' | 'profile' | 'identity' | 'xfer' | 'update' | 'alias' | null>(null)
+  const [sheet, setSheet] = useState<'add' | 'qr' | 'logout' | 'media' | 'lock' | 'profile' | 'identity' | 'xfer' | 'update' | 'alias' | 'mnAttach' | null>(null)
   const [didInput, setDidInput] = useState('')
   const [aliasInput, setAliasInput] = useState('')
   /** 备注编辑：目标联系人 + 草稿（添加时能填，之后随时可改） */
@@ -265,8 +265,7 @@ export default function App() {
   const [mnPass, setMnPass] = useState('')
   const [mnPassErr, setMnPassErr] = useState('')
   const [mnBusy, setMnBusy] = useState(false)
-  /** 补录助记词（存量身份建号时未留存的补救通道）：录入表单 */
-  const [mnAttachOpen, setMnAttachOpen] = useState(false)
+  /** 登录后一次性补录助记词（存量身份未留存的补救通道）：sheet 录入表单 */
   const [mnAttachText, setMnAttachText] = useState('')
   const [mnAttachPass, setMnAttachPass] = useState('')
   const [mnAttachErr, setMnAttachErr] = useState('')
@@ -433,6 +432,13 @@ export default function App() {
   const bootstrap = useCallback(async (me: IdentityMaterial) => {
     identityRef.current = me
     setIdentity(me)
+    // 登录后一次性补录：存量身份未留存助记词时提示录入（可跳过，下次登录再提示）
+    if (!me.mnemonic) {
+      setMnAttachText('')
+      setMnAttachPass('')
+      setMnAttachErr('')
+      setSheet('mnAttach')
+    }
     setProfile(await loadProfile())
     const addr = await getDeviceAddr()
     setDevAddr(addr)
@@ -653,11 +659,9 @@ export default function App() {
       await attachMnemonic(mnAttachText, lockStatus.locked ? mnAttachPass : undefined)
       const words = mnAttachText.trim().replace(/\s+/g, ' ')
       if (identity) setIdentity({ ...identity, mnemonic: words })
-      setMnemonicUnlocked(true)
-      setShowMnemonic(true)
       setMnAttachText('')
       setMnAttachPass('')
-      setMnAttachOpen(false)
+      setSheet(null)
       showToast(t('助记词已保存到这台设备'), 'ok')
     } catch (e) {
       setMnAttachErr((e as Error).message || t('验证失败，请重试'))
@@ -1810,35 +1814,7 @@ export default function App() {
           ) : (
             <div className="card">
               <div className="title-line">{t('助记词')}</div>
-              <p className="muted small" style={{ lineHeight: 1.8 }}>{t('这台设备未留存助记词，无法在此查看。助记词在创建身份时展示过，是唯一恢复凭证——请确认你已妥善备份。')}</p>
-              {!mnAttachOpen ? (
-                <button className="btn" onClick={() => { setMnAttachOpen(true); setMnAttachErr('') }}>{t('录入助记词')}</button>
-              ) : (
-                <>
-                  <p className="muted small" style={{ lineHeight: 1.8 }}>{t('如果你建号时抄写了助记词，可在此录入保存，之后随时可查看。')}</p>
-                  <label>{t('助记词')}</label>
-                  <textarea className="field" rows={3} value={mnAttachText} onChange={(e) => setMnAttachText(e.target.value)} placeholder={t('例如：orbit witness cobalt …')} />
-                  {lockStatus.locked && (
-                    <>
-                      <label>{t('本地密码')}</label>
-                      <input
-                        className="field"
-                        type="password"
-                        value={mnAttachPass}
-                        onChange={(e) => setMnAttachPass(e.target.value)}
-                        placeholder={t('输入本地密码')}
-                        autoComplete="current-password"
-                      />
-                    </>
-                  )}
-                  {mnAttachErr && <p className="small" style={{ color: 'var(--danger)', marginTop: 10 }}>{mnAttachErr}</p>}
-                  <div style={{ height: 16 }} />
-                  <div className="row">
-                    <button className="btn" disabled={mnAttachBusy} onClick={() => { setMnAttachOpen(false); setMnAttachErr('') }}>{t('取消')}</button>
-                    <button className="btn primary" disabled={mnAttachBusy || !mnAttachText.trim() || (lockStatus.locked && !mnAttachPass)} onClick={() => void submitMnemonicAttach()}>{mnAttachBusy ? t('验证中…') : t('验证并保存')}</button>
-                  </div>
-                </>
-              )}
+              <p className="muted small" style={{ lineHeight: 1.8 }}>{t('这台设备未留存助记词，无法在此查看。助记词在创建身份时展示过，是唯一恢复凭证——请确认你已妥善备份。未留存时，登录后可按提示录入保存。')}</p>
             </div>
           )}
         </div>
@@ -2279,6 +2255,35 @@ export default function App() {
         </div>
       )}
       <input ref={mediaInputRef} data-input="media" type="file" style={{ display: 'none' }} onChange={onMediaPicked} />
+
+      {sheet === 'mnAttach' && (
+        <div className="sheet-mask" onClick={() => setSheet(null)}>
+          <div className="sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="grabber" />
+            <h3>{t('录入助记词')}</h3>
+            <p className="muted small">{t('这台设备未留存助记词。若你建号时抄写了备份，可在此录入保存，之后在「我的 → 助记词」随时可查看。')}</p>
+            <label>{t('助记词')}</label>
+            <textarea className="field" rows={3} value={mnAttachText} onChange={(e) => setMnAttachText(e.target.value)} placeholder={t('例如：orbit witness cobalt …')} />
+            {lockStatus.locked && (
+              <>
+                <label>{t('本地密码')}</label>
+                <input
+                  className="field"
+                  type="password"
+                  value={mnAttachPass}
+                  onChange={(e) => setMnAttachPass(e.target.value)}
+                  placeholder={t('输入本地密码')}
+                  autoComplete="current-password"
+                />
+              </>
+            )}
+            {mnAttachErr && <p className="small" style={{ color: 'var(--danger)', marginTop: 10 }}>{mnAttachErr}</p>}
+            <div style={{ height: 16 }} />
+            <button className="btn primary" disabled={mnAttachBusy || !mnAttachText.trim() || (lockStatus.locked && !mnAttachPass)} onClick={() => void submitMnemonicAttach()}>{mnAttachBusy ? t('验证中…') : t('验证并保存')}</button>
+            <button className="btn" disabled={mnAttachBusy} onClick={() => setSheet(null)}>{t('暂不录入')}</button>
+          </div>
+        </div>
+      )}
 
       {sheet === 'lock' && (
         <div className="sheet-mask" onClick={() => setSheet(null)}>
