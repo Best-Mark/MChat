@@ -1,10 +1,22 @@
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { passwordStrengthError } from '@nexuschat/core/applock'
 import { createIdentity, identityFromMnemonic, type IdentityMaterial } from '@nexuschat/core/identity'
 import { t } from '../i18n'
 import { MnemonicWords } from './MnemonicWords'
 
 type Step = 'welcome' | 'create' | 'import' | 'lock'
+
+/** 抽 3 个不重复位置（升序）做抄写回填硬校验——能填对才算真抄了 */
+function pickQuizPositions(wordCount: number): number[] {
+  const idx = Array.from({ length: wordCount }, (_, i) => i)
+  for (let i = idx.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    const tmp = idx[i]
+    idx[i] = idx[j]
+    idx[j] = tmp
+  }
+  return idx.slice(0, 3).sort((a, b) => a - b)
+}
 
 export function Onboarding({ onReady, onBack }: {
   onReady: (identity: IdentityMaterial, lock: { password: string }) => void | Promise<void>
@@ -13,18 +25,25 @@ export function Onboarding({ onReady, onBack }: {
   const [step, setStep] = useState<Step>('welcome')
   const [mnemonic, setMnemonic] = useState('')
   const [importText, setImportText] = useState('')
-  const [saved, setSaved] = useState(false)
+  /** 创建确认：抽 3 词回填，全对才放行（替代自认勾选） */
+  const [quizPos, setQuizPos] = useState<number[]>([])
+  const [quizAns, setQuizAns] = useState<string[]>(['', '', ''])
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [lockPw1, setLockPw1] = useState('')
   const [lockPw2, setLockPw2] = useState('')
   const pending = useRef<IdentityMaterial | null>(null)
 
+  const quizWords = useMemo(() => (mnemonic.trim() ? mnemonic.trim().split(/\s+/) : []), [mnemonic])
+  const quizOk = quizPos.length === 3 && quizPos.every((p, i) => (quizAns[i] ?? '').trim().toLowerCase() === (quizWords[p] ?? ''))
+
   const generate = () => {
     const identity = createIdentity(128)
     pending.current = identity
     setMnemonic(identity.mnemonic)
-    setSaved(false)
+    const words = identity.mnemonic.trim().split(/\s+/)
+    setQuizPos(pickQuizPositions(words.length))
+    setQuizAns(['', '', ''])
     setError('')
     setStep('create')
   }
@@ -99,15 +118,33 @@ export function Onboarding({ onReady, onBack }: {
           <div className="warn-box">
             {t('警告：退出登录后本机聊天记录会被永久销毁；若同时丢失助记词，联系人与身份将无法恢复。')}
           </div>
-          <label className="row" style={{ marginTop: 16, cursor: 'pointer', color: 'var(--text)' }}>
-            <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} />
-            <span>{t('我已抄写并安全保存助记词')}</span>
-          </label>
+          <div className="divider" />
+          <p className="muted small">{t('为确认你已抄写，请填入下列单词')}</p>
+          {quizPos.map((p, i) => {
+            const val = quizAns[i] ?? ''
+            const wrong = !!val.trim() && val.trim().toLowerCase() !== (quizWords[p] ?? '')
+            return (
+              <div key={p} style={{ marginTop: 10 }}>
+                <label>{t('第 {n} 个单词', { n: p + 1 })}</label>
+                <input
+                  className="field mono"
+                  value={val}
+                  onChange={(e) => setQuizAns((prev) => prev.map((x, j) => (j === i ? e.target.value : x)))}
+                  placeholder={t('第 {n} 个单词', { n: p + 1 })}
+                  autoComplete="off"
+                  spellCheck={false}
+                  autoCapitalize="none"
+                />
+                {wrong && <p className="small" style={{ color: 'var(--danger)', marginTop: 6 }}>{t('与抄写不一致，请对照再试')}</p>}
+              </div>
+            )
+          })}
+          {quizOk && <p className="small muted" style={{ marginTop: 10 }}>{t('✓ 已核对通过')}</p>}
         </div>
         {error && <p className="small" style={{ color: 'var(--danger)' }}>{error}</p>}
         <button
           className="btn primary"
-          disabled={!saved || !pending.current}
+          disabled={!quizOk || !pending.current}
           onClick={() => setStep('lock')}
         >{t('下一步 · 设置本地密码')}</button>
         <div style={{ height: 10 }} />

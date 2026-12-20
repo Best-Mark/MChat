@@ -122,7 +122,9 @@ export default function App() {
   const [onboardStep, setOnboardStep] = useState<OnboardStep>('welcome')
   const [mnemonic, setMnemonic] = useState('')
   const [importText, setImportText] = useState('')
-  const [confirmed, setConfirmed] = useState(false)
+  /** 创建确认：抽 3 词回填，全对才放行（替代自认勾选） */
+  const [quizPos, setQuizPos] = useState<number[]>([])
+  const [quizAns, setQuizAns] = useState<string[]>(['', '', ''])
   const [screen, setScreen] = useState<Screen>('chats')
   const [contacts, setContacts] = useState<Contact[]>([])
   const [messages, setMessages] = useState<StoredMessage[]>([])
@@ -600,10 +602,24 @@ export default function App() {
     await bootstrap(id)
   }
 
+  /** 抽 3 个不重复位置（升序）做抄写回填硬校验——能填对才算真抄了 */
+  function pickQuizPositions(wordCount: number): number[] {
+    const idx = Array.from({ length: wordCount }, (_, i) => i)
+    for (let i = idx.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1))
+      const tmp = idx[i]
+      idx[i] = idx[j]
+      idx[j] = tmp
+    }
+    return idx.slice(0, 3).sort((a, b) => a - b)
+  }
+
   function generateIdentity() {
     const id = createIdentity(128)
     setMnemonic(id.mnemonic)
-    setConfirmed(false)
+    const words = id.mnemonic.trim().split(/\s+/)
+    setQuizPos(pickQuizPositions(words.length))
+    setQuizAns(['', '', ''])
     setOnboardStep('create')
   }
 
@@ -1192,6 +1208,8 @@ export default function App() {
   }
 
   if (!identity) {
+    const quizWords = mnemonic.trim() ? mnemonic.trim().split(/\s+/) : []
+    const quizOk = quizPos.length === 3 && quizPos.every((p, i) => (quizAns[i] ?? '').trim().toLowerCase() === (quizWords[p] ?? ''))
     return (
       <SafeAreaView style={styles.safe}>
         <ScrollView contentContainerStyle={styles.content}>
@@ -1210,10 +1228,31 @@ export default function App() {
               <View style={styles.card}>
                 <MnemonicWords mnemonic={mnemonic} numbered />
               </View>
-              <TouchableOpacity style={styles.btn} onPress={() => setConfirmed(!confirmed)}>
-                <Text style={styles.btnText}>{confirmed ? '✓ 我已安全保存助记词' : '○ 我已安全保存助记词'}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={styles.primary} disabled={!confirmed} onPress={() => startLockStep(identityFromMnemonic(mnemonic))}>
+              <Text style={styles.muted}>为确认你已抄写，请填入下列单词</Text>
+              {quizPos.map((p, i) => {
+                const val = quizAns[i] ?? ''
+                const wrong = !!val.trim() && val.trim().toLowerCase() !== (quizWords[p] ?? '')
+                return (
+                  <View key={p}>
+                    <TextInput
+                      style={styles.input}
+                      value={val}
+                      onChangeText={(v) => setQuizAns((prev) => prev.map((x, j) => (j === i ? v : x)))}
+                      placeholder={`第 ${p + 1} 个单词`}
+                      placeholderTextColor="#9e9587"
+                      autoCapitalize="none"
+                      autoCorrect={false}
+                    />
+                    {wrong ? <Text style={styles.err}>与抄写不一致，请对照再试</Text> : null}
+                  </View>
+                )
+              })}
+              {quizOk ? <Text style={styles.muted}>✓ 已核对通过</Text> : null}
+              <TouchableOpacity
+                style={styles.primary}
+                disabled={!quizOk}
+                onPress={() => startLockStep(identityFromMnemonic(mnemonic))}
+              >
                 <Text style={styles.primaryText}>下一步 · 设置本地密码</Text>
               </TouchableOpacity>
             </>
