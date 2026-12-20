@@ -20,6 +20,7 @@ class MainApplication : Application(), ReactApplication {
             PackageList(this).packages.apply {
               // Packages that cannot be autolinked yet can be added manually here, for example:
               // add(MyReactNativePackage())
+              add(NexusAlertsPackage()) // 本机提示音：系统合成，零音频文件
             }
 
         override fun getJSMainModuleName(): String = "index"

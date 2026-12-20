@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { NativeModules } from 'react-native'
 import {
   ActivityIndicator, Alert, AppState, Clipboard, Image, Linking, Modal, PermissionsAndroid, Platform, SafeAreaView, ScrollView,
   StatusBar, StyleSheet, Text, TextInput, TouchableOpacity, View,
@@ -23,10 +24,41 @@ import { CallOverlay, type CallUi } from './CallOverlay'
 import { APP_VERSION_CODE, APP_VERSION_NAME, configUrl, RELAY_URLS } from './config'
 import { initPlatform, supportsBiometric } from './platform'
 
-type Screen = 'chats' | 'contacts' | 'me' | 'backup' | 'transfer' | 'identity' | 'mnemonic' | 'password'
+type Screen = 'chats' | 'contacts' | 'me' | 'backup' | 'transfer' | 'identity' | 'mnemonic' | 'password' | 'notify'
 type OnboardStep = 'welcome' | 'create' | 'import' | 'lock'
 
 const timeOf = (ts: number) => new Date(ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+
+// ---------- 消息通知 / 提示音：本机偏好 + 原生提示音（与 web 同口径） ----------
+const ALERT_PREFS_FILE = 'nexuschat-alert-prefs.json'
+
+type AlertPrefs = { notify: boolean; sound: boolean }
+const alertPrefs: AlertPrefs = { notify: true, sound: true }
+
+/** 提示音：原生模块不可用时静默降级，不打断收信 */
+function playBeep(video = false) {
+  try {
+    const module = (NativeModules as Record<string, { playBeep?: (v: boolean) => void }>).NexusAlerts
+    module?.playBeep?.(video)
+  } catch { /* 原生能力不可用不影响主流程 */ }
+}
+
+async function loadAlertPrefs() {
+  try {
+    const path = `${RNFS.DocumentDirectoryPath}/${ALERT_PREFS_FILE}`
+    if (await RNFS.exists(path)) {
+      const raw = JSON.parse(await RNFS.readFile(path, 'utf8')) as Partial<AlertPrefs>
+      if (typeof raw.notify === 'boolean') alertPrefs.notify = raw.notify
+      if (typeof raw.sound === 'boolean') alertPrefs.sound = raw.sound
+    }
+  } catch { /* 偏好损坏/不可读时保留默认开启 */ }
+}
+
+async function saveAlertPrefs() {
+  try {
+    await RNFS.writeFile(`${RNFS.DocumentDirectoryPath}/${ALERT_PREFS_FILE}`, JSON.stringify(alertPrefs), 'utf8')
+  } catch { /* 写入失败仅内存生效，不打断切换 */ }
+}
 
 /** 单个附件上限：附件随信封端到端内联传输（与 web 同口径） */
 const MEDIA_MAX_BYTES = 10 * 1024 * 1024
@@ -209,6 +241,15 @@ export default function App() {
 
   const notify = useCallback((title: string, message?: string) => Alert.alert(title, message), [])
 
+  /** 来消息提醒：提示音与通知独立开关；操作结果/错误仍走 notify，不受影响 */
+  const notifyIncoming = useCallback((title: string, message?: string) => {
+    if (alertPrefs.sound) playBeep()
+    if (alertPrefs.notify) Alert.alert(title, message)
+  }, [])
+
+  /** 通知偏好 tick：切换后触发子页重渲染（偏好本身是模块级镜像） */
+  const [alertTick, setAlertTick] = useState(0)
+
   /** 轻提示（通话结束原因、呼叫失败等一次性反馈）：2.6s 自动消失 */
   const showToast = useCallback((msg: string) => {
     const id = Date.now()
@@ -354,13 +395,13 @@ export default function App() {
           const imgIn = imageRefOf(body)
           if (imgIn) setMediaImgs((prev) => ({ ...prev, [stored.id]: imgIn }))
           const label = contactDisplayName(from)
-          if (body.kind === 'hello') notify('新的联系人', `${label} 把你添加为联系人了`)
+          if (body.kind === 'hello') notifyIncoming('新的联系人', `${label} 把你添加为联系人了`)
           else if (body.kind === 'call') {
             // 通话摘要：未接来电单独提醒；已接通/已挂断的记录不打扰（通话刚结束）
-            if (body.call?.result === 'missed') notify('未接来电', `${label} · ${body.call?.media === 'video' ? '视频通话' : '语音通话'}`)
+            if (body.call?.result === 'missed') notifyIncoming('未接来电', `${label} · ${body.call?.media === 'video' ? '视频通话' : '语音通话'}`)
           }
-          else if (!known) notify('新联系人来信', `${label}：${plainLabel(body)}`)
-          else notify('收到新消息', `${label}：${plainLabel(body)}`)
+          else if (!known) notifyIncoming('新联系人来信', `${label}：${plainLabel(body)}`)
+          else notifyIncoming('收到新消息', `${label}：${plainLabel(body)}`)
         } catch {
           notify('无法解密', '收到一条不属于当前身份的消息')
         }
@@ -386,13 +427,15 @@ export default function App() {
       t.start()
     }
     setReady(true)
-  }, [addLog, notify, reload])
+  }, [addLog, notify, notifyIncoming, reload])
 
   useEffect(() => {
     let alive = true
     void (async () => {
       try {
         await initPlatform()
+        if (!alive) return
+        await loadAlertPrefs()
         if (!alive) return
         setBioSupported(await supportsBiometric())
         const status = await getLockStatus()
@@ -1386,7 +1429,7 @@ export default function App() {
         <>
           <View style={styles.header}>
             <Text style={styles.brand}>
-              {screen === 'chats' ? '最近会话' : screen === 'contacts' ? '联系人' : screen === 'backup' ? '备份文件' : screen === 'transfer' ? '聊天记录迁移' : screen === 'identity' ? '身份 · 密钥即账号' : screen === 'mnemonic' ? '助记词' : screen === 'password' ? '本地密码锁' : '我的'}
+              {screen === 'chats' ? '最近会话' : screen === 'contacts' ? '联系人' : screen === 'backup' ? '备份文件' : screen === 'transfer' ? '聊天记录迁移' : screen === 'identity' ? '身份 · 密钥即账号' : screen === 'mnemonic' ? '助记词' : screen === 'password' ? '本地密码锁' : screen === 'notify' ? '消息通知与提示音' : '我的'}
             </Text>
             <View style={{ flex: 1 }} />
             <TouchableOpacity onPress={() => setQrOpen(true)}><Text style={styles.link}>我的二维码</Text></TouchableOpacity>
@@ -1455,6 +1498,16 @@ export default function App() {
                   <Text style={styles.link}>编辑</Text>
                 </View>
                 <Text style={styles.muted}>头像与昵称只保存在本机，添加联系人时随公钥二维码点对点交换，不经任何服务器。</Text>
+              </TouchableOpacity>
+              <Text style={styles.section}>外观与提醒</Text>
+              <TouchableOpacity style={styles.card} onPress={() => setScreen('notify')} key={`entry-${alertTick}`}>
+                <View style={styles.rowBetween}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.title}>消息通知与提示音</Text>
+                    <Text style={styles.muted}>系统通知 · 提示音 · 点开管理</Text>
+                  </View>
+                  <Text style={styles.link}>›</Text>
+                </View>
               </TouchableOpacity>
               <Text style={styles.section}>身份</Text>
               <TouchableOpacity style={styles.card} onPress={() => setScreen('identity')}>
@@ -1705,6 +1758,51 @@ export default function App() {
               )}
             </>
           )}
+          {screen === 'notify' && (
+            <>
+              <TouchableOpacity onPress={() => setScreen('me')}><Text style={styles.link}>‹ 我的</Text></TouchableOpacity>
+              <Text style={styles.h2}>消息通知与提示音</Text>
+              <View style={styles.card}>
+                <TouchableOpacity
+                  style={styles.rowBetween}
+                  onPress={() => {
+                    alertPrefs.notify = !alertPrefs.notify
+                    void saveAlertPrefs()
+                    setAlertTick((n) => n + 1)
+                    showToast(alertPrefs.notify ? '消息通知已开启' : '消息通知已关闭')
+                  }}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.title}>消息通知</Text>
+                    <Text style={styles.muted}>来消息时弹提醒；关闭后消息仍入库，只是不打扰</Text>
+                  </View>
+                  <Text style={styles.link}>{alertPrefs.notify ? '已开启' : '已关闭'}</Text>
+                </TouchableOpacity>
+                <View style={{ height: 14 }} />
+                <TouchableOpacity
+                  style={styles.rowBetween}
+                  onPress={() => {
+                    alertPrefs.sound = !alertPrefs.sound
+                    void saveAlertPrefs()
+                    setAlertTick((n) => n + 1)
+                    if (alertPrefs.sound) playBeep()
+                    showToast(alertPrefs.sound ? '消息提示音已开启' : '消息提示音已关闭')
+                  }}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.title}>消息提示音</Text>
+                    <Text style={styles.muted}>来消息时播放提示音</Text>
+                  </View>
+                  <Text style={styles.link}>{alertPrefs.sound ? '已开启' : '已关闭'}</Text>
+                </TouchableOpacity>
+                <View style={{ height: 14 }} />
+                <TouchableOpacity style={styles.btn} onPress={() => playBeep()}>
+                  <Text style={styles.btnText}>试听提示音</Text>
+                </TouchableOpacity>
+                <Text style={styles.muted}>提示音由本机生成，不依赖音频文件。</Text>
+              </View>
+            </>
+          )}
           {screen === 'password' && (
             <>
               <TouchableOpacity onPress={() => setScreen('me')}><Text style={styles.link}>‹ 我的</Text></TouchableOpacity>
@@ -1739,7 +1837,7 @@ export default function App() {
       <View style={styles.tabs}>
         {([['chats', '会话'], ['contacts', '联系人'], ['me', '我的']] as [Screen, string][]).map(([id, label]) => (
           <TouchableOpacity key={id} style={styles.tab} onPress={() => { setActiveChat(null); setScreen(id) }}>
-            <Text style={[styles.tabText, (screen === id || (id === 'me' && (screen === 'backup' || screen === 'transfer' || screen === 'identity' || screen === 'mnemonic' || screen === 'password'))) && !activeChat ? styles.tabActive : null]}>{label}</Text>
+            <Text style={[styles.tabText, (screen === id || (id === 'me' && (screen === 'backup' || screen === 'transfer' || screen === 'identity' || screen === 'mnemonic' || screen === 'password' || screen === 'notify'))) && !activeChat ? styles.tabActive : null]}>{label}</Text>
           </TouchableOpacity>
         ))}
       </View>
