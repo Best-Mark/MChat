@@ -73,6 +73,21 @@
   .file-pick.has { border-style: solid; color: var(--text); }
   .muted { color: var(--muted); }
   .mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+  /* 分类导航：替代单页瀑布，一次只看一组 */
+  .tabs {
+    display: flex; gap: 8px; flex-wrap: wrap;
+    margin: 0 0 18px; position: sticky; top: 0; z-index: 5;
+    background: var(--bg); padding: 10px 0;
+  }
+  .tabs button {
+    padding: 8px 16px; border-radius: 99px; font-size: 14px;
+  }
+  .tabs button.active {
+    background: linear-gradient(90deg, var(--accent), var(--accent2));
+    color: #241a05; border-color: transparent; font-weight: 600;
+  }
+  .topline { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  .topline .sub { margin: 0; }
   #deployLog {
     background: var(--panel2); border: 1px solid var(--line); border-radius: 8px;
     padding: 10px 12px; max-height: 260px; overflow: auto; white-space: pre-wrap;
@@ -97,117 +112,132 @@
     <p class="hint">令牌只保存在本浏览器会话中；忘记令牌可到服务器查看 relay 启动环境变量。</p>
   </div>
 
-  <!-- 工作区 -->
+  <!-- 工作区（分类导航：一次只显示一组） -->
   <div id="workspace" style="display:none">
-    <div class="card">
-      <h2>公告与参数</h2>
-      <label>公告（留空则客户端不显示）</label>
-      <textarea id="announcement" placeholder="例如：v1.1 已发布，欢迎更新体验"></textarea>
-      <label>自定义参数（键值对，客户端可在配置接口读到）</label>
-      <div id="kvList"></div>
-      <button id="addKv" type="button">＋ 添加参数</button>
-      <div class="row">
-        <div>
-          <label>Web 端版本号</label>
-          <input id="webVersion" placeholder="0.1.0" />
-        </div>
-        <div>
-          <label>iOS 下载地址（留空显示筹备中）</label>
-          <input id="iosUrl" placeholder="https://apps.apple.com/..." />
-        </div>
-      </div>
-      <label>Web 端更新说明</label>
-      <textarea id="webNotes"></textarea>
-      <label>Android 更新说明（当前版本）</label>
-      <textarea id="androidNotes"></textarea>
-      <label>Android 最低支持 versionCode（低于此值客户端提示强制更新，0 = 不限制）</label>
-      <input id="minVersionCode" type="number" min="0" step="1" />
-      <div class="actions">
-        <button class="primary" id="saveConfig">保存配置</button>
-      </div>
-    </div>
-
-    <div class="card">
-      <h2>发布 Android 版本</h2>
-      <div class="row">
-        <div>
-          <label>版本号 versionName</label>
-          <input id="upName" placeholder="1.1.0" />
-        </div>
-        <div>
-          <label>构建号 versionCode（整数，需递增）</label>
-          <input id="upCode" type="number" min="1" step="1" placeholder="2" />
-        </div>
-      </div>
-      <label>更新说明</label>
-      <textarea id="upNotes" placeholder="本次更新内容"></textarea>
-      <label>安装包（.apk）</label>
-      <div id="filePick" class="file-pick">点击选择 APK 文件</div>
-      <input id="fileInput" type="file" accept=".apk,application/vnd.android.package-archive" style="display:none" />
-      <div class="progress" id="upProgressWrap" style="display:none"><i id="upProgress"></i></div>
-      <div class="hint" id="upProgressText" style="display:none">准备上传…</div>
-      <div class="actions">
-        <button class="primary" id="uploadBtn">发布新版本</button>
-        <button id="cancelUpload" style="display:none">取消</button>
-      </div>
-      <p class="hint">上传完成后，若新版本构建号不低于当前版本，将自动设为「当前版本」；也可在下表手动切换。</p>
-    </div>
-
-    <div class="card">
-      <h2>版本记录</h2>
-      <table>
-        <thead><tr><th>版本</th><th>构建号</th><th>大小</th><th>发布时间</th><th>状态</th><th>操作</th></tr></thead>
-        <tbody id="updatesBody"></tbody>
-      </table>
-      <p class="hint">删除版本会同时删除服务器上的安装包文件，已下载的用户不受影响。</p>
-    </div>
-
-    <div class="card">
-      <h2>下载文件管理</h2>
-      <p class="hint" style="margin:0 0 12px">
-        管理首页下载区的全部安装包（APK / Windows / macOS / Linux）。
-        大小、日期等信息按磁盘文件自动解析；<b>手动 scp 上传到 downloads/ 的文件也会自动出现在这里</b>。
-      </p>
-      <label>上传安装包（.apk / .exe / .msi / .dmg / .AppImage / .deb）</label>
-      <div id="dlPick" class="file-pick">点击选择安装包文件</div>
-      <input id="dlInput" type="file" accept=".apk,.exe,.msi,.dmg,.AppImage,.deb" style="display:none" />
-      <label>备注（可选，显示在首页副标题）</label>
-      <input id="dlNotes" placeholder="例如：Windows 一键安装包" />
-      <div class="progress" id="dlProgressWrap" style="display:none"><i id="dlProgress"></i></div>
-      <div class="hint" id="dlProgressText" style="display:none">准备上传…</div>
-      <div class="actions">
-        <button class="primary" id="dlUploadBtn">上传并发布</button>
-        <button id="cancelDl" style="display:none">取消</button>
-      </div>
-      <table style="margin-top:16px">
-        <thead><tr><th>文件名</th><th>平台</th><th>版本</th><th>大小</th><th>日期</th><th>状态</th><th>操作</th></tr></thead>
-        <tbody id="downloadsBody"></tbody>
-      </table>
-      <p class="hint">改名会同步改服务器文件名，首页下载路径自动跟随；删除会同时移除磁盘文件。</p>
-    </div>
-
-    <div class="card">
-      <h2>项目同步更新</h2>
-      <p class="hint" style="margin:0 0 12px">在服务器上执行部署流水线：拉取 GitHub 更新 → 安装依赖 → 构建 H5 → 发布到站点并重启 relay。无更新时自动跳过。</p>
-      <div class="actions" style="margin-top:0">
-        <button class="primary" id="deploySync">同步更新</button>
-        <button id="deployRebuild">强制重建</button>
-      </div>
-      <label>上传部署包（服务器访问 GitHub 不稳定时的备用通道）</label>
-      <div id="bundlePick" class="file-pick">点击选择部署包（.tgz，由开发机 scripts/pack-source.sh 生成）</div>
-      <input id="bundleInput" type="file" accept=".tgz,application/gzip" style="display:none" />
-      <div class="progress" id="bundleProgressWrap" style="display:none"><i id="bundleProgress"></i></div>
-      <div class="hint" id="bundleProgressText" style="display:none">准备上传…</div>
-      <div class="actions">
-        <button class="primary" id="bundleUploadBtn">上传并部署</button>
-        <button id="cancelBundle" style="display:none">取消</button>
-      </div>
-      <p class="hint" id="deployStatus">上次结果：尚未执行</p>
-      <pre id="deployLog" class="mono" style="display:none"></pre>
-    </div>
-
-    <div class="actions">
+    <div class="topline">
+      <p class="sub" style="flex:1">所有改动即时对客户端生效；消息网络与本后台无关，中继不落任何消息。</p>
       <button id="logoutBtn">退出后台</button>
+    </div>
+    <nav class="tabs" id="tabs">
+      <button data-tab="config" class="active">站点配置</button>
+      <button data-tab="release">版本发布</button>
+      <button data-tab="downloads">下载管理</button>
+      <button data-tab="sync">同步更新</button>
+    </nav>
+
+    <div class="pane" data-pane="config">
+      <div class="card">
+        <h2>公告与参数</h2>
+        <label>公告（留空则客户端不显示）</label>
+        <textarea id="announcement" placeholder="例如：v1.1 已发布，欢迎更新体验"></textarea>
+        <label>自定义参数（键值对，客户端可在配置接口读到）</label>
+        <div id="kvList"></div>
+        <button id="addKv" type="button">＋ 添加参数</button>
+        <div class="row">
+          <div>
+            <label>Web 端版本号</label>
+            <input id="webVersion" placeholder="0.1.0" />
+          </div>
+          <div>
+            <label>iOS 下载地址（留空显示筹备中）</label>
+            <input id="iosUrl" placeholder="https://apps.apple.com/..." />
+          </div>
+        </div>
+        <label>Web 端更新说明</label>
+        <textarea id="webNotes"></textarea>
+        <label>Android 更新说明（当前版本）</label>
+        <textarea id="androidNotes"></textarea>
+        <label>Android 最低支持 versionCode（低于此值客户端提示强制更新，0 = 不限制）</label>
+        <input id="minVersionCode" type="number" min="0" step="1" />
+        <div class="actions">
+          <button class="primary" id="saveConfig">保存配置</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="pane" data-pane="release" style="display:none">
+      <div class="card">
+        <h2>发布 Android 版本</h2>
+        <div class="row">
+          <div>
+            <label>版本号 versionName</label>
+            <input id="upName" placeholder="1.1.0" />
+          </div>
+          <div>
+            <label>构建号 versionCode（整数，需递增）</label>
+            <input id="upCode" type="number" min="1" step="1" placeholder="2" />
+          </div>
+        </div>
+        <label>更新说明</label>
+        <textarea id="upNotes" placeholder="本次更新内容"></textarea>
+        <label>安装包（.apk）</label>
+        <div id="filePick" class="file-pick">点击选择 APK 文件</div>
+        <input id="fileInput" type="file" accept=".apk,application/vnd.android.package-archive" style="display:none" />
+        <div class="progress" id="upProgressWrap" style="display:none"><i id="upProgress"></i></div>
+        <div class="hint" id="upProgressText" style="display:none">准备上传…</div>
+        <div class="actions">
+          <button class="primary" id="uploadBtn">发布新版本</button>
+          <button id="cancelUpload" style="display:none">取消</button>
+        </div>
+        <p class="hint">上传完成后，若新版本构建号不低于当前版本，将自动设为「当前版本」；也可在下表手动切换。</p>
+      </div>
+
+      <div class="card">
+        <h2>版本记录</h2>
+        <table>
+          <thead><tr><th>版本</th><th>构建号</th><th>大小</th><th>发布时间</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody id="updatesBody"></tbody>
+        </table>
+        <p class="hint">删除版本会同时删除服务器上的安装包文件，已下载的用户不受影响。</p>
+      </div>
+    </div>
+
+    <div class="pane" data-pane="downloads" style="display:none">
+      <div class="card">
+        <h2>下载文件管理</h2>
+        <p class="hint" style="margin:0 0 12px">
+          管理首页下载区的全部安装包（APK / Windows / macOS / Linux）。
+          大小、日期等信息按磁盘文件自动解析；<b>手动 scp 上传到 downloads/ 的文件也会自动出现在这里</b>。
+        </p>
+        <label>上传安装包（.apk / .exe / .msi / .dmg / .AppImage / .deb）</label>
+        <div id="dlPick" class="file-pick">点击选择安装包文件</div>
+        <input id="dlInput" type="file" accept=".apk,.exe,.msi,.dmg,.AppImage,.deb" style="display:none" />
+        <label>备注（可选，显示在首页副标题）</label>
+        <input id="dlNotes" placeholder="例如：Windows 一键安装包" />
+        <div class="progress" id="dlProgressWrap" style="display:none"><i id="dlProgress"></i></div>
+        <div class="hint" id="dlProgressText" style="display:none">准备上传…</div>
+        <div class="actions">
+          <button class="primary" id="dlUploadBtn">上传并发布</button>
+          <button id="cancelDl" style="display:none">取消</button>
+        </div>
+        <table style="margin-top:16px">
+          <thead><tr><th>文件名</th><th>平台</th><th>版本</th><th>大小</th><th>日期</th><th>状态</th><th>操作</th></tr></thead>
+          <tbody id="downloadsBody"></tbody>
+        </table>
+        <p class="hint">改名会同步改服务器文件名，首页下载路径自动跟随；删除会同时移除磁盘文件。</p>
+      </div>
+    </div>
+
+    <div class="pane" data-pane="sync" style="display:none">
+      <div class="card">
+        <h2>项目同步更新</h2>
+        <p class="hint" style="margin:0 0 12px">在服务器上执行部署流水线：拉取 GitHub 更新 → 安装依赖 → 构建 H5 → 发布到站点并重启 relay。无更新时自动跳过。</p>
+        <div class="actions" style="margin-top:0">
+          <button class="primary" id="deploySync">同步更新</button>
+          <button id="deployRebuild">强制重建</button>
+        </div>
+        <label>上传部署包（服务器访问 GitHub 不稳定时的备用通道）</label>
+        <div id="bundlePick" class="file-pick">点击选择部署包（.tgz，由开发机 scripts/pack-source.sh 生成）</div>
+        <input id="bundleInput" type="file" accept=".tgz,application/gzip" style="display:none" />
+        <div class="progress" id="bundleProgressWrap" style="display:none"><i id="bundleProgress"></i></div>
+        <div class="hint" id="bundleProgressText" style="display:none">准备上传…</div>
+        <div class="actions">
+          <button class="primary" id="bundleUploadBtn">上传并部署</button>
+          <button id="cancelBundle" style="display:none">取消</button>
+        </div>
+        <p class="hint" id="deployStatus">上次结果：尚未执行</p>
+        <pre id="deployLog" class="mono" style="display:none"></pre>
+      </div>
     </div>
   </div>
 </div>
@@ -283,6 +313,25 @@
     if (e.key === 'Enter') $('loginBtn').click()
   })
   $('logoutBtn').addEventListener('click', function () { showLogin() })
+
+  // ---------- 分类导航 ----------
+  function switchTab(name) {
+    var panes = document.querySelectorAll('#workspace .pane')
+    for (var i = 0; i < panes.length; i++) {
+      panes[i].style.display = panes[i].getAttribute('data-pane') === name ? '' : 'none'
+    }
+    var btns = document.querySelectorAll('#tabs button')
+    for (var j = 0; j < btns.length; j++) {
+      btns[j].className = btns[j].getAttribute('data-tab') === name ? 'active' : ''
+    }
+    sessionStorage.setItem('nc-admin-tab', name)
+    window.scrollTo(0, 0)
+  }
+  $('tabs').addEventListener('click', function (e) {
+    var btn = e.target.closest ? e.target.closest('button[data-tab]') : null
+    if (btn) switchTab(btn.getAttribute('data-tab'))
+  })
+  switchTab(sessionStorage.getItem('nc-admin-tab') || 'config')
 
   // ---------- 配置 ----------
   var kvCount = 0
