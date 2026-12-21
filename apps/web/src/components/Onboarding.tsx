@@ -4,7 +4,7 @@ import { createIdentity, identityFromMnemonic, type IdentityMaterial } from '@ne
 import { t } from '../i18n'
 import { MnemonicWords } from './MnemonicWords'
 
-type Step = 'welcome' | 'create' | 'import' | 'lock'
+type Step = 'welcome' | 'create' | 'verify' | 'import' | 'lock'
 
 /** 抽 3 个不重复位置（升序）做抄写回填硬校验——能填对才算真抄了 */
 function pickQuizPositions(wordCount: number): number[] {
@@ -25,7 +25,7 @@ export function Onboarding({ onReady, onBack }: {
   const [step, setStep] = useState<Step>('welcome')
   const [mnemonic, setMnemonic] = useState('')
   const [importText, setImportText] = useState('')
-  /** 创建确认：抽 3 词回填，全对才放行（替代自认勾选） */
+  /** 创建确认：独立的下一页随机抽 3 词回填，全对才放行；返回上页重抄会重新抽题 */
   const [quizPos, setQuizPos] = useState<number[]>([])
   const [quizAns, setQuizAns] = useState<string[]>(['', '', ''])
   const [error, setError] = useState('')
@@ -41,11 +41,18 @@ export function Onboarding({ onReady, onBack }: {
     const identity = createIdentity(128)
     pending.current = identity
     setMnemonic(identity.mnemonic)
-    const words = identity.mnemonic.trim().split(/\s+/)
-    setQuizPos(pickQuizPositions(words.length))
+    setQuizPos([])
     setQuizAns(['', '', ''])
     setError('')
     setStep('create')
+  }
+
+  /** 进入校验页时现场抽题：返回重抄再进来会换一组位置 */
+  const goVerify = () => {
+    setQuizPos(pickQuizPositions(quizWords.length))
+    setQuizAns(['', '', ''])
+    setError('')
+    setStep('verify')
   }
 
   const restore = () => {
@@ -118,7 +125,24 @@ export function Onboarding({ onReady, onBack }: {
           <div className="warn-box">
             {t('警告：退出登录后本机聊天记录会被永久销毁；若同时丢失助记词，联系人与身份将无法恢复。')}
           </div>
-          <div className="divider" />
+        </div>
+        {error && <p className="small" style={{ color: 'var(--danger)' }}>{error}</p>}
+        <button className="btn primary" onClick={goVerify}>{t('我已抄写 · 下一步核对')}</button>
+        <div style={{ height: 10 }} />
+        <button className="btn" onClick={() => setStep('welcome')}>{t('返回')}</button>
+      </div>
+    )
+  }
+
+  if (step === 'verify') {
+    return (
+      <div className="content">
+        <div className="hero">
+          <span className="chip warn">{t('随机核对 · 3 个单词')}</span>
+          <h1 style={{ fontSize: 24 }}>{t('确认已抄写')}</h1>
+          <p>{t('填入下列 3 个单词，确认你已安全保存；填不出可返回重新抄写。')}</p>
+        </div>
+        <div className="card">
           <p className="muted small">{t('为确认你已抄写，请填入下列单词')}</p>
           {quizPos.map((p, i) => {
             const val = quizAns[i] ?? ''
@@ -142,13 +166,9 @@ export function Onboarding({ onReady, onBack }: {
           {quizOk && <p className="small muted" style={{ marginTop: 10 }}>{t('✓ 已核对通过')}</p>}
         </div>
         {error && <p className="small" style={{ color: 'var(--danger)' }}>{error}</p>}
-        <button
-          className="btn primary"
-          disabled={!quizOk || !pending.current}
-          onClick={() => setStep('lock')}
-        >{t('下一步 · 设置本地密码')}</button>
+        <button className="btn primary" disabled={!quizOk || !pending.current} onClick={() => setStep('lock')}>{t('下一步 · 设置本地密码')}</button>
         <div style={{ height: 10 }} />
-        <button className="btn" onClick={() => setStep('welcome')}>{t('返回')}</button>
+        <button className="btn" onClick={() => { setQuizAns(['', '', '']); setError(''); setStep('create') }}>{t('返回重新抄写')}</button>
       </div>
     )
   }

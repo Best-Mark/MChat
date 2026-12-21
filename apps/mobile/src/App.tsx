@@ -25,7 +25,7 @@ import { APP_VERSION_CODE, APP_VERSION_NAME, configUrl, RELAY_URLS } from './con
 import { initPlatform, supportsBiometric } from './platform'
 
 type Screen = 'chats' | 'contacts' | 'me' | 'backup' | 'transfer' | 'identity' | 'mnemonic' | 'password' | 'notify'
-type OnboardStep = 'welcome' | 'create' | 'import' | 'lock'
+type OnboardStep = 'welcome' | 'create' | 'verify' | 'import' | 'lock'
 
 const timeOf = (ts: number) => new Date(ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 
@@ -660,10 +660,16 @@ export default function App() {
   function generateIdentity() {
     const id = createIdentity(128)
     setMnemonic(id.mnemonic)
-    const words = id.mnemonic.trim().split(/\s+/)
-    setQuizPos(pickQuizPositions(words.length))
+    setQuizPos([])
     setQuizAns(['', '', ''])
     setOnboardStep('create')
+  }
+
+  /** 进入校验页时现场抽题：返回重抄再进来会换一组位置 */
+  function goVerify() {
+    setQuizPos(pickQuizPositions(mnemonic.trim().split(/\s+/).length))
+    setQuizAns(['', '', ''])
+    setOnboardStep('verify')
   }
 
   function restoreIdentity() {
@@ -1271,6 +1277,19 @@ export default function App() {
               <View style={styles.card}>
                 <MnemonicWords mnemonic={mnemonic} numbered />
               </View>
+              <Text style={styles.muted}>退出登录后本机聊天记录会被永久销毁；若同时丢失助记词，联系人与身份将无法恢复。</Text>
+              <TouchableOpacity style={styles.primary} onPress={goVerify}>
+                <Text style={styles.primaryText}>我已抄写 · 下一步核对</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.btn} onPress={() => setOnboardStep('welcome')}>
+                <Text style={styles.btnText}>返回</Text>
+              </TouchableOpacity>
+            </>
+          )}
+          {onboardStep === 'verify' && (
+            <>
+              <Text style={styles.h2}>确认已抄写</Text>
+              <Text style={styles.lead}>随机抽取 3 个单词，填入下列单词确认你已安全保存；填不出可返回重新抄写。</Text>
               <Text style={styles.muted}>为确认你已抄写，请填入下列单词</Text>
               {quizPos.map((p, i) => {
                 const val = quizAns[i] ?? ''
@@ -1291,12 +1310,11 @@ export default function App() {
                 )
               })}
               {quizOk ? <Text style={styles.muted}>✓ 已核对通过</Text> : null}
-              <TouchableOpacity
-                style={styles.primary}
-                disabled={!quizOk}
-                onPress={() => startLockStep(identityFromMnemonic(mnemonic))}
-              >
+              <TouchableOpacity style={styles.primary} disabled={!quizOk} onPress={() => startLockStep(identityFromMnemonic(mnemonic))}>
                 <Text style={styles.primaryText}>下一步 · 设置本地密码</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.btn} onPress={() => { setQuizAns(['', '', '']); setOnboardStep('create') }}>
+                <Text style={styles.btnText}>返回重新抄写</Text>
               </TouchableOpacity>
             </>
           )}
