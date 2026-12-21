@@ -7,13 +7,22 @@
 #   bash scripts/deploy-site.sh
 # 环境变量：
 #   SITE_ROOT        发布目标，默认 = 仓库根（即宝塔站点目录）
+#   PUBLISH_ONLY=1   只更新：跳过依赖安装与 H5 构建，仅发布安装包并重启 relay（源码未变时用）
 #   VITE_RELAY_URLS  推荐写进 apps/web/.env.production（不入库，git pull 不受影响），
 #                    也可以用环境变量传入；留空则 H5 用浏览器内 BroadcastChannel（仅同浏览器互通）
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 SITE_ROOT="${SITE_ROOT:-$PWD}"
+PUBLISH_ONLY="${PUBLISH_ONLY:-0}"
 
+if [ "$PUBLISH_ONLY" = "1" ]; then
+  echo "==> 只更新：源码未变，跳过依赖安装与 H5 构建"
+  if [ ! -f "${SITE_ROOT}/index.html" ] || [ ! -d "${SITE_ROOT}/assets" ]; then
+    echo "✗ 站点产物缺失，无法只更新；请去掉 PUBLISH_ONLY 执行完整重建"
+    exit 1
+  fi
+else
 echo "==> 安装依赖"
 # 服务器只构建 H5：优先只装 core + web + 根依赖（ws 等），跳过 mobile 原生依赖——
 # op-sqlite 等包体积巨大且 npmmirror 常年缺包 404，而 H5 构建根本用不到。
@@ -47,6 +56,7 @@ if [ "$(id -u)" = "0" ] && id www >/dev/null 2>&1; then
 fi
 chmod 644 "${SITE_ROOT}/index.html" 2>/dev/null || true
 chmod -R u=rwX,go=rX "${SITE_ROOT}/assets" "${SITE_ROOT}/downloads" 2>/dev/null || true
+fi # PUBLISH_ONLY
 
 # 发布安装包：仓库 release-assets/（Android APK + 桌面安装包）→ 站点 downloads/
 #（nginx 已放行 /downloads/，落地页下载按钮指向它）

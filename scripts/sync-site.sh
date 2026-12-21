@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
-# 自动同步仓库更新并部署：有更新才拉取并构建发布；无更新且站点已发布过则立即跳过。
+# 自动同步仓库更新并部署，全程无需人工判断：
+#   无更新且站点已发布 → 跳过；
+#   站点产物缺失 → 视为强制重建；
+#   变更涉及源码/依赖 → 完整重建（安装依赖 + 构建 H5 + 发布）；
+#   仅脚本/后台/安装包/文档变更 → 只更新（发布安装包 + 重启 relay，不重装不构建）。
 # 用法（服务器上）：bash scripts/sync-site.sh
 # 宝塔「计划任务」每 5 分钟执行本脚本，即可实现推送 GitHub 后自动更新。
 # 环境变量同 deploy-site.sh：SITE_ROOT（发布目标，默认 = 仓库根即项目主目录）
@@ -36,16 +40,35 @@ if [ "$fetch_ok" -ne 1 ]; then
   exit 1
 fi
 
-if [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] \
+OLD_HEAD="$(git rev-parse HEAD)"
+NEW_HEAD="$(git rev-parse origin/main)"
+
+if [ "$OLD_HEAD" = "$NEW_HEAD" ] \
   && [ -f "${SITE_ROOT}/index.html" ] && [ -d "${SITE_ROOT}/assets" ]; then
-  echo "==> 仓库无更新且站点已发布，跳过（首次部署或强制重建请直接跑 scripts/deploy-site.sh）"
+  echo "==> 仓库无更新且站点已发布，跳过"
   exit 0
 fi
 
 echo "==> 同步仓库并部署"
 # fetch 已完成，直接对齐 origin/main，不再走网络（pull 会二次 fetch，没必要）。
-# 不用 ff 合并：工作区可能被「上传部署包」（install-bundle.sh）改写过，
-# ff 合并会被本地改动挡住；部署机仓库只是发布源，reset --hard 即自愈
+# 不用 ff 合并：部署机仓库只是发布源，reset --hard 即自愈
 #（未跟踪的 .env/node_modules/.data 不受影响）。
 git reset -q --hard origin/main
-bash scripts/deploy-site.sh
+
+# 自动判断重建范围：产物缺失=强制重建；源码/依赖/构建脚本变更=完整重建；
+# 仅脚本、后台、安装包、文档变更=只更新（不动 H5 构建产物）。
+PUBLISH_ONLY=1
+if [ ! -f "${SITE_ROOT}/index.html" ] || [ ! -d "${SITE_ROOT}/assets" ]; then
+  echo "==> 站点产物缺失，自动强制重建"
+  PUBLISH_ONLY=0
+elif [ "$OLD_HEAD" != "$NEW_HEAD" ]; then
+  CHANGED="$(git diff --name-only "$OLD_HEAD" "$NEW_HEAD")"
+  if printf '%s\n' "$CHANGED" | grep -Eq '^(apps/web/|packages/|package(-lock)?\.json$|scripts/deploy-site\.sh$|scripts/sync-site\.sh$|tsconfig|\.npmrc)'; then
+    echo "==> 源码/依赖/构建配置有变更，自动完整重建"
+    PUBLISH_ONLY=0
+  else
+    echo "==> 仅脚本/后台/安装包/文档变更，只更新发布"
+  fi
+fi
+
+PUBLISH_ONLY="$PUBLISH_ONLY" bash scripts/deploy-site.sh

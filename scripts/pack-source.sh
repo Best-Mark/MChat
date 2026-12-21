@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # 打包本地部署包（源码包）：GitHub 不可达时的备用更新通道。
 # 用法（开发机）：bash scripts/pack-source.sh
-# 产物：仓库根 nexuschat-deploy-<时间戳>.tgz，交管理后台「上传部署包」，
-# 或宝塔文件管理上传后在终端跑 scripts/install-bundle.sh 安装。
+# 产物：仓库根 nexuschat-deploy-<时间戳>.tgz；服务器可用宝塔文件管理传上去后，
+# 在终端跑 scripts/install-bundle.sh 安装（管理后台已统一走「同步更新」）。
 # 只打包 git 跟踪文件（不含 node_modules/.env/.data/安装包），构建在服务器上完成，
 # 保证与 git 同步路径同一套构建配置（apps/web/.env.production 以服务器为准）。
 set -euo pipefail
